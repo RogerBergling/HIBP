@@ -339,8 +339,10 @@ See [Public demo container](docs/demo.md) for deployment details.
 - Use a unique database passphrase and full-disk encryption. For LAN HTTPS,
   use a certificate trusted by the clients and restrict the listener to the LAN
   subnet with a firewall.
-- Complete first-run account and MFA setup immediately; until then anyone who
-  can reach the loopback or LAN HTTPS UI could claim the administrator account.
+- Complete first-run account and MFA setup immediately. Non-loopback setup is
+  refused unless the request carries `X-HIBP-Setup-Token` matching the
+  controller's `HIBP_SETUP_TOKEN`; use a loopback listener/SSH tunnel for the
+  first account, or set that token before enabling LAN HTTPS.
 - If using the packaged systemd unit, create `/etc/hibp/ssh`,
   `/etc/hibp/ssh/config`, and `/etc/hibp/db.passphrase` with the documented
   ownership/modes, or adjust the unit. Keep backups under `/var/lib/hibp` or add
