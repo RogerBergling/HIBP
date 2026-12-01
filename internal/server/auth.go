@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -123,10 +125,27 @@ type setupRequest struct {
 	Password string `json:"password"`
 }
 
+func remoteIsLoopback(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
+}
+
 func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	if s.demo != nil {
 		writeError(w, http.StatusForbidden, "account setup is disabled in the demo")
 		return
+	}
+	if !remoteIsLoopback(r) {
+		expected := os.Getenv("HIBP_SETUP_TOKEN")
+		provided := r.Header.Get("X-HIBP-Setup-Token")
+		if expected == "" || subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
+			writeError(w, http.StatusForbidden, "remote setup requires X-HIBP-Setup-Token; use loopback/SSH tunnel or set HIBP_SETUP_TOKEN")
+			return
+		}
 	}
 	var request setupRequest
 	if err := decodeJSON(w, r, &request); err != nil {

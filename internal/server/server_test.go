@@ -1991,3 +1991,29 @@ func TestExportNeutralizesCSVInjection(t *testing.T) {
 		t.Fatalf("expected neutralized CSV, got %q", data)
 	}
 }
+
+func TestSetupRequiresTokenFromNonLoopbackPeer(t *testing.T) {
+	_, _, app := testServerWithApp(t, false)
+	body := `{"username":"admin","password":"correct horse battery staple"}`
+	call := func(remote, token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", strings.NewReader(body))
+		req.RemoteAddr = remote
+		if token != "" {
+			req.Header.Set("X-HIBP-Setup-Token", token)
+		}
+		rec := httptest.NewRecorder()
+		app.handleSetup(rec, req)
+		return rec
+	}
+
+	if got := call("192.0.2.20:5555", ""); got.Code != http.StatusForbidden {
+		t.Fatalf("remote setup without token = %d, want 403", got.Code)
+	}
+	t.Setenv("HIBP_SETUP_TOKEN", "setup-secret")
+	if got := call("192.0.2.20:5555", "wrong"); got.Code != http.StatusForbidden {
+		t.Fatalf("remote setup with wrong token = %d, want 403", got.Code)
+	}
+	if got := call("192.0.2.20:5555", "setup-secret"); got.Code != http.StatusOK {
+		t.Fatalf("remote setup with token = %d, want 200", got.Code)
+	}
+}
