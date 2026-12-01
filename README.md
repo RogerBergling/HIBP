@@ -1954,8 +1954,10 @@ read-only `auth_type=network` hosts. They have no SSH actions:
     affected host on a monitor. An acknowledgement keeps the critical/warning
     state visible, suppresses repeat emails, and is cleared automatically on
     recovery or severity escalation. Acknowledgement and unacknowledgement are
-    audited. Acknowledged alarms still count as critical/warning until the
-    monitor actually recovers.
+    audited. Acknowledged alarms are removed from the open Critical/Warning
+    counters and appear in the **Acknowledged** monitor-map group; they are
+    never hidden or downgraded, and a severity escalation returns them to the
+    open critical/warning count.
 - **MIB library:** **Settings → MIB library** imports SMIv1 and SMIv2 MIB files.
   Imported symbols can be used instead of numeric OIDs in the host OID list and
   in `snmp.value` monitor targets. Scalars automatically get the `.0` instance;

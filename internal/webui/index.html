@@ -131,8 +131,9 @@
           <span class="ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M4 17l4-6 3 3 4-7 5 10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 20h16" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
           Monitoring
           <span class="nav-status-counts" id="nav-monitor-counts" aria-label="Enabled monitor status counts">
-            <span class="nav-status-count critical" id="nav-monitor-critical" title="Critical monitors">0</span>
-            <span class="nav-status-count warning" id="nav-monitor-warning" title="Warning monitors">0</span>
+            <span class="nav-status-count critical" id="nav-monitor-critical" title="Monitors with unacknowledged critical alarms">0</span>
+            <span class="nav-status-count warning" id="nav-monitor-warning" title="Monitors with unacknowledged warning alarms">0</span>
+            <span class="nav-status-count acknowledged" id="nav-monitor-acknowledged" title="Monitors whose non-OK alarms are all acknowledged">0</span>
             <span class="nav-status-count unknown" id="nav-monitor-unknown" title="Unknown monitors">0</span>
             <span class="nav-status-count ok" id="nav-monitor-ok" title="OK monitors">0</span>
           </span>
@@ -386,6 +387,7 @@
                 <span><i class="map-dot ok"></i>OK</span>
                 <span><i class="map-dot warning"></i>Warning</span>
                 <span><i class="map-dot critical"></i>Critical</span>
+                <span><i class="map-dot acknowledged"></i>Acknowledged</span>
                 <span><i class="map-dot unknown"></i>Unknown</span>
               </div>
               <label class="monitor-map-group-control" for="monitor-map-group">Group by

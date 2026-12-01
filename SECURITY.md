@@ -184,7 +184,9 @@ cron-based patch schedules are implemented.
   cannot be suppressed or downgraded.
 - Monitor acknowledgements keep the current critical/warning state visible,
   suppress repeat email notifications, and clear automatically on recovery or
-  severity escalation. Ack/unack actions are audited.
+  severity escalation. Acknowledged alarms leave the open critical/warning
+  counters and are shown in an **Acknowledged** map group; they are never
+  hidden or downgraded. Ack/unack actions are audited.
 - Event acknowledgements only mark a retained event as reviewed. They never
   change severity, category, suppression, retention, monitor counts, or
   guardrails. Dashboard severity cards and the sidebar count show unreviewed

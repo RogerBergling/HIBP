@@ -1861,26 +1861,40 @@ function formatMonitorInterval(seconds) {
 
 function monitorAggregate(monitor) {
   if (!monitor.enabled) {
-    return { status: 'unknown', summary: 'disabled', title: 'Monitor is disabled.', detail: '' };
+    return { status: 'unknown', openStatus: 'unknown', summary: 'disabled', title: 'Monitor is disabled.', detail: '' };
   }
   const states = monitor.states || [];
   if (!states.length) {
-    return { status: 'unknown', summary: 'not checked', title: 'No checks recorded yet.', detail: '' };
+    return { status: 'unknown', openStatus: 'unknown', summary: 'not checked', title: 'No checks recorded yet.', detail: '' };
   }
   const counts = { critical: 0, warning: 0, unknown: 0, ok: 0 };
   let worst = 'ok';
+  let openWorst = 'ok';
+  let acknowledgedOpen = 0;
   for (const state of states) {
     const status = Object.prototype.hasOwnProperty.call(counts, state.status) ? state.status : 'unknown';
     counts[status]++;
     if (MONITOR_STATUS_RANK[status] > MONITOR_STATUS_RANK[worst]) worst = status;
+    // An acknowledged non-OK state stays visible on the monitor but no longer
+    // counts as an open alarm. It remains visible in the Acknowledged map group
+    // until recovery or severity escalation.
+    if (status !== 'ok' && state.acknowledged_at) {
+      acknowledgedOpen++;
+      continue;
+    }
+    if (MONITOR_STATUS_RANK[status] > MONITOR_STATUS_RANK[openWorst]) openWorst = status;
   }
+  let openStatus = openWorst;
+  if (openWorst === 'ok' && acknowledgedOpen > 0) openStatus = 'acknowledged';
   const parts = [];
   if (counts.critical) parts.push(counts.critical + ' critical');
   if (counts.warning) parts.push(counts.warning + ' warning');
   if (counts.unknown) parts.push(counts.unknown + ' unknown');
   if (counts.ok) parts.push(counts.ok + ' ok');
+  if (acknowledgedOpen) parts.push(acknowledgedOpen + ' acknowledged');
   const title = states
-    .map((entry) => monitorHostName(entry.host_id) + ': ' + entry.status + ' — ' + (entry.message || 'no detail'))
+    .map((entry) => monitorHostName(entry.host_id) + ': ' + entry.status + ' — ' + (entry.message || 'no detail') +
+      (entry.acknowledged_at ? ' (acknowledged)' : ''))
     .join('\n');
   const worstState = states
     .filter((entry) => entry.status !== 'ok' && MONITOR_STATUS_RANK[entry.status] === MONITOR_STATUS_RANK[worst])
@@ -1892,6 +1906,7 @@ function monitorAggregate(monitor) {
   const acknowledged = nonOk.filter((entry) => entry.acknowledged_at);
   return {
     status: worst,
+    openStatus,
     summary: parts.join(' · '),
     title,
     detail,
@@ -1904,15 +1919,16 @@ function monitorAggregate(monitor) {
   };
 }
 
-// monitorStatusCounts returns enabled monitors grouped by their worst current
-// status. Disabled monitors are excluded so they do not inflate the unknown
-// counter in the sidebar.
+// monitorStatusCounts returns enabled monitors grouped by their worst open
+// (unacknowledged) status. Acknowledged alarms stay visible on the monitor and
+// in the map, but no longer inflate the critical/warning counters.
 function monitorStatusCounts() {
-  const counts = { critical: 0, warning: 0, unknown: 0, ok: 0 };
+  const counts = { critical: 0, warning: 0, acknowledged: 0, unknown: 0, ok: 0 };
   for (const monitor of state.monitors || []) {
     if (!monitor.enabled) continue;
     const aggregate = monitorAggregate(monitor);
-    const status = Object.prototype.hasOwnProperty.call(counts, aggregate.status) ? aggregate.status : 'unknown';
+    const status = Object.prototype.hasOwnProperty.call(counts, aggregate.openStatus)
+      ? aggregate.openStatus : 'unknown';
     counts[status]++;
   }
   return counts;
@@ -1923,6 +1939,7 @@ function renderMonitorNavCounts() {
   const targets = {
     critical: $('nav-monitor-critical'),
     warning: $('nav-monitor-warning'),
+    acknowledged: $('nav-monitor-acknowledged'),
     unknown: $('nav-monitor-unknown'),
     ok: $('nav-monitor-ok'),
   };
@@ -1932,7 +1949,8 @@ function renderMonitorNavCounts() {
   const wrapper = $('nav-monitor-counts');
   if (wrapper) {
     wrapper.title = counts.critical + ' critical · ' + counts.warning + ' warning · ' +
-      counts.unknown + ' unknown · ' + counts.ok + ' ok (enabled monitors)';
+      counts.acknowledged + ' acknowledged · ' + counts.unknown + ' unknown · ' +
+      counts.ok + ' ok (enabled monitors, unacknowledged alarms counted as open)';
   }
 }
 
@@ -2008,7 +2026,7 @@ function showMonitorDetails(monitor) {
 
 async function acknowledgeMonitorState(monitor, entry, closeFn) {
   const note = prompt('Acknowledge ' + monitor.name + ' for ' + monitorHostName(entry.host_id) +
-    '.\n\nThis keeps the alert visible but suppresses repeat emails until recovery or severity escalation.\n\nOptional note:');
+    '.\n\nThe current status stays visible, but this alarm no longer counts as open, and repeat emails are suppressed until recovery or severity escalation.\n\nOptional note:');
   if (note === null) return;
   try {
     const result = await api('/api/v1/monitors/' + encodeURIComponent(monitor.id) + '/ack', {
@@ -2044,7 +2062,7 @@ async function unacknowledgeMonitorState(monitor, entry, closeFn) {
 
 async function acknowledgeMonitor(monitor) {
   const note = prompt('Acknowledge all current non-OK alerts for ' + monitor.name +
-    '.\n\nThe alerts stay visible as critical/warning. Repeat emails are suppressed until recovery or severity escalation.\n\nOptional note:');
+    '.\n\nThe alerts stay visible as critical/warning, but acknowledged alarms no longer count as open. Repeat emails are suppressed until recovery or severity escalation.\n\nOptional note:');
   if (note === null) return;
   try {
     const result = await api('/api/v1/monitors/' + encodeURIComponent(monitor.id) + '/ack', {
@@ -2117,13 +2135,14 @@ function monitorMapGroups(monitors, aggregates) {
     groups = [
       ['critical', 'Critical'],
       ['warning', 'Warning'],
+      ['acknowledged', 'Acknowledged'],
       ['unknown', 'Unknown'],
       ['ok', 'OK'],
     ].map(([status, label]) => ({
       key: status,
       label,
       status,
-      monitors: monitors.filter((monitor) => ((aggregates.get(monitor.id) || {}).status || 'unknown') === status),
+      monitors: monitors.filter((monitor) => ((aggregates.get(monitor.id) || {}).openStatus || 'unknown') === status),
     }));
   }
   for (const group of groups) group.monitors.sort(byName);
@@ -2140,6 +2159,11 @@ function monitorMapNode(monitor, aggregate) {
 
   const top = el('div', 'monitor-node-top');
   top.append(el('span', 'monitor-node-dot ' + status), el('span', 'monitor-node-name', monitor.name));
+  if (aggregate.acknowledged) {
+    const ack = el('span', 'badge amber', 'ack');
+    ack.title = aggregate.acknowledged + ' acknowledged host state(s); current status is unchanged.';
+    top.append(ack);
+  }
   if (!monitor.enabled) top.append(el('span', 'monitor-node-off', 'off'));
   node.append(top);
 
@@ -2835,7 +2859,7 @@ function renderMonitoring() {
   const summary = [];
   summary.push(monitors.length + ' monitor' + (monitors.length === 1 ? '' : 's'));
   summary.push(enabled + ' enabled');
-  for (const status of ['critical', 'warning', 'unknown', 'ok']) {
+  for (const status of ['critical', 'warning', 'acknowledged', 'unknown', 'ok']) {
     if (counts[status]) summary.push(counts[status] + ' ' + status);
   }
   $('monitor-summary').textContent = summary.join(' · ');
