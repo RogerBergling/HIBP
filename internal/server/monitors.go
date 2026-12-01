@@ -175,12 +175,14 @@ func (s *Server) validateMonitor(request monitorRequest, monitorID string) (stor
 	}
 	assignments := make([]store.MonitorAssignment, 0, len(request.Assignments))
 	seen := make(map[string]bool)
+	targetCount := 0
 	for _, assignment := range request.Assignments {
 		scope := strings.TrimSpace(assignment.Scope)
 		assignmentTarget := strings.TrimSpace(assignment.Target)
 		switch scope {
 		case "fleet":
 			assignmentTarget = ""
+			targetCount++
 		case "host":
 			if assignmentTarget == "" {
 				return store.Monitor{}, errors.New("host assignment requires a host id")
@@ -188,12 +190,21 @@ func (s *Server) validateMonitor(request monitorRequest, monitorID string) (stor
 			if _, err := s.store.GetHost(assignmentTarget); err != nil {
 				return store.Monitor{}, errors.New("host assignment references an unknown host")
 			}
+			targetCount++
 		case "group", "tag":
 			if assignmentTarget == "" {
 				return store.Monitor{}, errors.New("group/tag assignment requires a value")
 			}
+			targetCount++
+		case "exclude":
+			if assignmentTarget == "" {
+				return store.Monitor{}, errors.New("excluded host requires a host id")
+			}
+			if _, err := s.store.GetHost(assignmentTarget); err != nil {
+				return store.Monitor{}, errors.New("excluded host is unknown")
+			}
 		default:
-			return store.Monitor{}, errors.New("assignment scope must be fleet, host, group, or tag")
+			return store.Monitor{}, errors.New("assignment scope must be fleet, host, group, tag, or exclude")
 		}
 		key := scope + "\x00" + assignmentTarget
 		if seen[key] {
@@ -201,6 +212,9 @@ func (s *Server) validateMonitor(request monitorRequest, monitorID string) (stor
 		}
 		seen[key] = true
 		assignments = append(assignments, store.MonitorAssignment{MonitorID: monitorID, Scope: scope, Target: assignmentTarget})
+	}
+	if targetCount == 0 && !networkMonitorType(request.Type) {
+		return store.Monitor{}, errors.New("at least one monitor target assignment is required")
 	}
 	return store.Monitor{
 		ID: monitorID, Name: name, Type: request.Type, Target: target,

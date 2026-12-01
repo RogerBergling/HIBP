@@ -1818,7 +1818,11 @@ function monitorPresetForNetworkHost(host) {
 }
 
 function monitorAssignedToHost(monitor, host) {
-  return (monitor.assignments || []).some((assignment) => {
+  const assignments = monitor.assignments || [];
+  if (assignments.some((assignment) => assignment.scope === 'exclude' && assignment.target === host.id)) {
+    return false;
+  }
+  return assignments.some((assignment) => {
     if (assignment.scope === 'fleet') return true;
     if (assignment.scope === 'host') return assignment.target === host.id;
     if (assignment.scope === 'group') {
@@ -1848,6 +1852,7 @@ function monitorAssignmentLabel(assignment) {
   if (assignment.scope === 'host') return 'Host: ' + monitorHostName(assignment.target);
   if (assignment.scope === 'group') return 'Group: ' + assignment.target;
   if (assignment.scope === 'tag') return 'Tag: ' + assignment.target;
+  if (assignment.scope === 'exclude') return 'Exclude: ' + monitorHostName(assignment.target);
   return assignment.scope + ': ' + assignment.target;
 }
 
@@ -2092,7 +2097,9 @@ async function unacknowledgeMonitor(monitor) {
 
 function monitorMapScopeKey(monitor) {
   if (isNetworkMonitorType(monitor.type)) return 'standalone';
-  const scopes = new Set((monitor.assignments || []).map((assignment) => assignment.scope));
+  const scopes = new Set((monitor.assignments || [])
+    .map((assignment) => assignment.scope)
+    .filter((scope) => scope !== 'exclude'));
   if (!scopes.size) return 'standalone';
   if (scopes.size > 1) return 'mixed';
   const scope = Array.from(scopes)[0];
@@ -3315,9 +3322,9 @@ function showMonitorModal(monitor = null, preset = null) {
 
   const assignmentCard = el('div', 'detail-card');
   assignmentCard.append(el('h3', '', 'Assignments'));
-  assignmentCard.append(el('p', 'muted', 'A monitor can target the whole fleet, a group, a tag, or one host. Add one or more assignments.'));
+  assignmentCard.append(el('p', 'muted', 'A monitor can target the whole fleet, a group, a tag, or one host. Add an Exclude host entry to leave one host out of those targets.'));
   const assignmentControls = el('div', 'form-row assignment-controls');
-  const scope = selectField(assignmentControls, 'Scope', 'scope', [['fleet', 'Fleet'], ['host', 'Host'], ['group', 'Group'], ['tag', 'Tag']]);
+  const scope = selectField(assignmentControls, 'Scope', 'scope', [['fleet', 'Fleet'], ['host', 'Host'], ['group', 'Group'], ['tag', 'Tag'], ['exclude', 'Exclude host']]);
   const assignmentTargetWrap = el('label', 'field', 'Target');
   const hostSelect = el('select');
   hostSelect.name = 'assignment_host';
@@ -3364,15 +3371,8 @@ function showMonitorModal(monitor = null, preset = null) {
     }
     if (hosts.some((hostEntry) => hostEntry.id === current)) hostSelect.value = current;
     else if (hosts.length) hostSelect.value = hosts[0].id;
-    if (scope.value === 'host') addAssignment.disabled = hosts.length === 0;
-    const snmp = type.value === 'snmp.poll' || type.value === 'snmp.value';
-    assignmentNote.textContent = snmp
-      ? (hosts.length
-        ? 'SNMP monitors apply to network-device hosts only.'
-        : 'No network-device hosts are configured. Add a network device first.')
-      : type.value === 'syslog.event'
-        ? 'Syslog event monitors can target any managed host that sends syslog.'
-        : '';
+    if (scope.value === 'host' || scope.value === 'exclude') addAssignment.disabled = hosts.length === 0;
+    syncAssignmentNote();
   };
 
   const standaloneNote = el('div', 'detail-card hidden');
@@ -3384,8 +3384,9 @@ function showMonitorModal(monitor = null, preset = null) {
 
   const syncAssignmentTarget = () => {
     const value = scope.value;
-    hostSelect.classList.toggle('hidden', value !== 'host');
-    textTarget.classList.toggle('hidden', value === 'host' || value === 'fleet');
+    const chooseHost = value === 'host' || value === 'exclude';
+    hostSelect.classList.toggle('hidden', !chooseHost);
+    textTarget.classList.toggle('hidden', chooseHost || value === 'fleet');
     fleetNote.classList.toggle('hidden', value !== 'fleet');
     if (value === 'group') {
       textTarget.placeholder = 'web-prod';
@@ -3397,7 +3398,17 @@ function showMonitorModal(monitor = null, preset = null) {
       textTarget.placeholder = '';
       textTarget.removeAttribute('list');
     }
-    addAssignment.disabled = value === 'host' && compatibleMonitorHosts(type.value).length === 0;
+    addAssignment.disabled = chooseHost && compatibleMonitorHosts(type.value).length === 0;
+  };
+  const syncAssignmentNote = () => {
+    const snmp = type.value === 'snmp.poll' || type.value === 'snmp.value';
+    assignmentNote.textContent = snmp
+      ? (compatibleMonitorHosts(type.value).length
+        ? 'SNMP monitors apply to network-device hosts only.'
+        : 'No network-device hosts are configured. Add a network device first.')
+      : type.value === 'syslog.event'
+        ? 'Syslog event monitors can target any managed host that sends syslog. Excluded hosts are left out of fleet, group, and tag targets.'
+        : 'Excluded hosts stay out of fleet, group, tag, and host targets for this monitor. Their history is retained.';
   };
   const renderAssignments = () => {
     chips.replaceChildren();
@@ -3436,7 +3447,8 @@ function showMonitorModal(monitor = null, preset = null) {
   };
   addAssignment.addEventListener('click', () => {
     const selectedScope = scope.value;
-    let value = selectedScope === 'host' ? hostSelect.value : textTarget.value.trim();
+    const chooseHost = selectedScope === 'host' || selectedScope === 'exclude';
+    let value = chooseHost ? hostSelect.value : textTarget.value.trim();
     if (selectedScope === 'fleet') value = '';
     if (selectedScope !== 'fleet' && !value) {
       toast('Choose a target for this assignment', 'error');
@@ -3500,7 +3512,7 @@ function showMonitorModal(monitor = null, preset = null) {
   applyMonitorType(false);
   if (assignments.length) {
     scope.value = assignments[0].scope === 'fleet' ? 'fleet' : assignments[0].scope;
-    if (scope.value === 'host') hostSelect.value = assignments[0].target;
+    if (scope.value === 'host' || scope.value === 'exclude') hostSelect.value = assignments[0].target;
     else if (scope.value !== 'fleet') textTarget.value = assignments[0].target;
   }
   syncAssignmentTarget();

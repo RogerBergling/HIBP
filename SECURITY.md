@@ -187,6 +187,10 @@ cron-based patch schedules are implemented.
   severity escalation. Acknowledged alarms leave the open critical/warning
   counters and are shown in an **Acknowledged** map group; they are never
   hidden or downgraded. Ack/unack actions are audited.
+- Monitor host exclusions remove a host from that monitor's target set and
+  prune its current monitor state. Alert and event history is retained, and
+  the monitor update is audited. Exclusions are explicit per monitor; they do
+  not affect other monitors.
 - Event acknowledgements only mark a retained event as reviewed. They never
   change severity, category, suppression, retention, monitor counts, or
   guardrails. Dashboard severity cards and the sidebar count show unreviewed

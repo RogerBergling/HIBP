@@ -1958,6 +1958,13 @@ read-only `auth_type=network` hosts. They have no SSH actions:
     counters and appear in the **Acknowledged** monitor-map group; they are
     never hidden or downgraded, and a severity escalation returns them to the
     open critical/warning count.
+  - **Exclude hosts** from a monitor in the monitor editor by choosing the
+    **Exclude host** scope and adding the host. Exclusions override fleet,
+    group, tag, and explicit host targets for that monitor, so a Fleet monitor
+    can skip one server. The excluded host's current monitor state is removed
+    and it stops being checked; alert and event history is retained. This is
+    useful for a known false positive or a host that should be watched by a
+    different monitor. Monitor updates, including exclusions, are audited.
 - **MIB library:** **Settings → MIB library** imports SMIv1 and SMIv2 MIB files.
   Imported symbols can be used instead of numeric OIDs in the host OID list and
   in `snmp.value` monitor targets. Scalars automatically get the `.0` instance;

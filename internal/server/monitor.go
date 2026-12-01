@@ -155,6 +155,12 @@ func resolveMonitorTargets(monitorType string, assignments []store.MonitorAssign
 	if networkMonitorType(monitorType) {
 		return nil, true, true
 	}
+	excluded := make(map[string]bool)
+	for _, assignment := range assignments {
+		if assignment.Scope == "exclude" {
+			excluded[assignment.Target] = true
+		}
+	}
 	targets := make(map[string]store.Host)
 	active := false
 	for _, assignment := range assignments {
@@ -190,6 +196,9 @@ func resolveMonitorTargets(monitorType string, assignments []store.MonitorAssign
 	}
 	result := make([]store.Host, 0, len(targets))
 	for _, host := range targets {
+		if excluded[host.ID] {
+			continue
+		}
 		if !monitorHostCompatible(monitorType, host) {
 			continue
 		}

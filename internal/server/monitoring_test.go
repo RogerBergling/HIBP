@@ -391,6 +391,29 @@ func TestResolveMonitorTargets(t *testing.T) {
 	if active || len(targets) != 0 {
 		t.Fatalf("network host must not receive host.cpu: %+v active=%v", targets, active)
 	}
+	targets, active, _ = resolveMonitorTargets("host.cpu", []store.MonitorAssignment{
+		{Scope: "fleet"}, {Scope: "exclude", Target: "b"},
+	}, hosts)
+	if !active || len(targets) != 2 {
+		t.Fatalf("fleet exclusion targets: %+v active=%v", targets, active)
+	}
+	for _, host := range targets {
+		if host.ID == "b" {
+			t.Fatalf("excluded host remained in fleet targets: %+v", targets)
+		}
+	}
+	targets, active, _ = resolveMonitorTargets("host.cpu", []store.MonitorAssignment{
+		{Scope: "group", Target: "web"}, {Scope: "exclude", Target: "b"},
+	}, hosts)
+	if !active || len(targets) != 1 || targets[0].ID != "a" {
+		t.Fatalf("group exclusion targets: %+v active=%v", targets, active)
+	}
+	targets, active, _ = resolveMonitorTargets("host.cpu", []store.MonitorAssignment{
+		{Scope: "host", Target: "c"}, {Scope: "exclude", Target: "c"},
+	}, hosts)
+	if active || len(targets) != 0 {
+		t.Fatalf("excluding the only target must leave the monitor inactive: %+v active=%v", targets, active)
+	}
 	targets, active, _ = resolveMonitorTargets("snmp.poll", []store.MonitorAssignment{{Scope: "fleet"}}, hosts)
 	if !active || len(targets) != 1 || targets[0].ID != "n" {
 		t.Fatalf("snmp fleet targets: %+v active=%v", targets, active)
@@ -761,6 +784,125 @@ func TestMonitorAssignmentChangeClearsOldHostStates(t *testing.T) {
 		return
 	}
 	t.Fatal("updated monitor not found in list response")
+}
+
+func TestMonitorExcludeHostClearsState(t *testing.T) {
+	ts, db := testServer(t)
+	hostA, err := db.CreateHost(store.Host{
+		Name: "keep-ntp", Address: "10.0.0.31", Port: 22, Username: "ubuntu",
+		AuthType: "key", KeyPath: "/home/ops/.ssh/id_ed25519",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostB, err := db.CreateHost(store.Host{
+		Name: "OneGate", Address: "10.0.0.32", Port: 22, Username: "ubuntu",
+		AuthType: "key", KeyPath: "/home/ops/.ssh/id_ed25519",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	monitor, err := db.CreateMonitor(store.Monitor{
+		Name: "NTP clock", Type: "host.ntp", IntervalSeconds: 60,
+		RepeatMinutes: 60, CooldownMinutes: 15, Enabled: true,
+		Assignments: []store.MonitorAssignment{{Scope: "fleet"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	for _, host := range []store.Host{hostA, hostB} {
+		if err := db.UpsertMonitorState(store.MonitorState{
+			MonitorID: monitor.ID, HostID: host.ID, Status: "critical",
+			Message: "clock is not synchronized", CheckedAt: now, ChangedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	payload, err := json.Marshal(map[string]any{
+		"name": "NTP clock", "type": "host.ntp", "warning": 5, "critical": 15,
+		"interval_seconds": 60, "repeat_minutes": 60, "cooldown_minutes": 15,
+		"enabled": true,
+		"assignments": []map[string]any{
+			{"scope": "fleet", "target": ""},
+			{"scope": "exclude", "target": hostB.ID},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := request(t, http.MethodPut, ts.URL+"/api/v1/monitors/"+monitor.ID, "test-token", string(payload))
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		t.Fatalf("update monitor failed: %d %s", resp.StatusCode, raw)
+	}
+	var updated store.Monitor
+	if err := json.NewDecoder(resp.Body).Decode(&updated); err != nil {
+		_ = resp.Body.Close()
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if len(updated.Assignments) != 2 {
+		t.Fatalf("expected fleet and exclusion assignments, got %+v", updated.Assignments)
+	}
+	if _, err := db.GetMonitorState(monitor.ID, hostB.ID); err == nil {
+		t.Fatal("expected excluded host state to be deleted")
+	}
+	if _, err := db.GetMonitorState(monitor.ID, hostA.ID); err != nil {
+		t.Fatalf("expected kept host state to remain: %v", err)
+	}
+	resp = request(t, http.MethodGet, ts.URL+"/api/v1/monitors", "test-token", "")
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		t.Fatalf("list monitors failed: %d", resp.StatusCode)
+	}
+	var listed struct {
+		Monitors []store.Monitor `json:"monitors"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&listed); err != nil {
+		_ = resp.Body.Close()
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	for _, entry := range listed.Monitors {
+		if entry.ID != monitor.ID {
+			continue
+		}
+		if len(entry.States) != 1 || entry.States[0].HostID != hostA.ID {
+			t.Fatalf("expected only the kept host state, got %+v", entry.States)
+		}
+		return
+	}
+	t.Fatal("updated monitor not found in list response")
+}
+
+func TestMonitorExcludeOnlyAssignmentRejected(t *testing.T) {
+	ts, db := testServer(t)
+	host, err := db.CreateHost(store.Host{
+		Name: "OneGate", Address: "10.0.0.32", Port: 22, Username: "ubuntu",
+		AuthType: "key", KeyPath: "/home/ops/.ssh/id_ed25519",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(map[string]any{
+		"name": "NTP clock", "type": "host.ntp", "warning": 5, "critical": 15,
+		"interval_seconds": 60, "repeat_minutes": 60, "cooldown_minutes": 15,
+		"enabled": true,
+		"assignments": []map[string]any{
+			{"scope": "exclude", "target": host.ID},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := request(t, http.MethodPost, ts.URL+"/api/v1/monitors", "test-token", string(payload))
+	if resp.StatusCode != http.StatusBadRequest {
+		_ = resp.Body.Close()
+		t.Fatalf("expected 400 for an exclude-only monitor, got %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
 }
 
 func TestMonitorCapabilitySkip(t *testing.T) {
