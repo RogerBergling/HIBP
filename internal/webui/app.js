@@ -1696,7 +1696,7 @@ function hostRow(host, compact = false) {
     ? 'Network-device status is based on SNMP polling. Syslog can still be active when SNMP is unreachable.'
     : '';
   statusTd.append(statusPill);
-  if (host.auth_type === 'network' && syslogActive) {
+  if (syslogActive) {
     const syslogBadge = el('span', 'badge green', 'syslog active');
     syslogBadge.style.marginLeft = '4px';
     syslogBadge.title = 'Last accepted syslog event ' + relativeTime(syslogAt);

@@ -1954,9 +1954,10 @@ read-only `auth_type=network` hosts. They have no SSH actions:
     poll monitor** shortcut that pre-assigns the monitor to that device.
   - Network-host status is SNMP poll status. A syslog-only device can show
     `SNMP down` or `unknown` while still sending logs; the host row shows the
-    last syslog/event and a **syslog active** badge. Last-syslog time is tracked
-    per host on the server, so a high-volume host cannot hide another device's
-    syslog activity from the badge.
+    last syslog/event and a **syslog active** badge. The badge is shown for
+    Linux/SSH and network hosts alike when recent syslog is accepted.
+    Last-syslog time is tracked per host on the server, so a high-volume host
+    cannot hide another device's syslog activity from the badge.
   - Current monitor alerts can be **acknowledged** per host or for every
     affected host on a monitor. An acknowledgement keeps the critical/warning
     state visible, suppresses repeat emails, and is cleared automatically on
