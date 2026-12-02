@@ -2,6 +2,7 @@
 
 const state = {
   hosts: [],
+  hostLastSyslog: {},
   selectedHosts: new Set(),
   selectedMonitors: new Set(),
   monitorSort: { key: 'name', dir: 'asc' },
@@ -934,6 +935,7 @@ async function loadAll(options = {}) {
     ]);
     state.status = status;
     state.hosts = hosts.hosts || [];
+    state.hostLastSyslog = hosts.last_syslog || {};
     state.audit = audit.entries || [];
     state.monitors = monitors.monitors || [];
     state.alerts = alerts.alerts || [];
@@ -1561,6 +1563,10 @@ function hostRow(host, compact = false) {
   const facts = host.facts || {};
   const monitorAlert = hostMonitorAlerts(host.id);
   const lastEvent = lastHostEvent(host.id);
+  const lastSyslogAt = (state.hostLastSyslog || {})[host.id] || '';
+  const syslogAt = lastSyslogAt || (lastEvent && lastEvent.source === 'syslog' ? lastEvent.occurred_at : '');
+  const syslogAge = syslogAt ? Date.now() - new Date(syslogAt).getTime() : Infinity;
+  const syslogActive = Number.isFinite(syslogAge) && syslogAge >= 0 && syslogAge <= 24 * 60 * 60 * 1000;
   if (monitorAlert) tr.classList.add('host-row-alert-' + monitorAlert.status);
 
   const selectTd = el('td');
@@ -1613,6 +1619,10 @@ function hostRow(host, compact = false) {
     const eventLine = el('div', 'host-ip',
       (lastEvent.source === 'syslog' ? 'syslog ' : 'event ') + relativeTime(lastEvent.occurred_at));
     eventLine.title = lastEvent.occurred_at ? new Date(lastEvent.occurred_at).toLocaleString() : '';
+    hostText.append(eventLine);
+  } else if (syslogAt) {
+    const eventLine = el('div', 'host-ip', 'syslog ' + relativeTime(syslogAt));
+    eventLine.title = new Date(syslogAt).toLocaleString();
     hostText.append(eventLine);
   }
   hostText.classList.add('host-open');
@@ -1686,10 +1696,10 @@ function hostRow(host, compact = false) {
     ? 'Network-device status is based on SNMP polling. Syslog can still be active when SNMP is unreachable.'
     : '';
   statusTd.append(statusPill);
-  if (host.auth_type === 'network' && lastEvent && lastEvent.source === 'syslog') {
+  if (host.auth_type === 'network' && syslogActive) {
     const syslogBadge = el('span', 'badge green', 'syslog active');
     syslogBadge.style.marginLeft = '4px';
-    syslogBadge.title = 'Last syslog event ' + relativeTime(lastEvent.occurred_at);
+    syslogBadge.title = 'Last accepted syslog event ' + relativeTime(syslogAt);
     statusTd.append(syslogBadge);
   }
 

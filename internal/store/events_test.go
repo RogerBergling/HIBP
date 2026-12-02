@@ -97,6 +97,40 @@ func TestHostEventHostFilter(t *testing.T) {
 	}
 }
 
+func TestHostLastSyslog(t *testing.T) {
+	s := openAuthTestStore(t)
+	hostA, err := s.CreateHost(Host{Name: "udm", Address: "192.168.4.1", AuthType: "network"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostB, err := s.CreateHost(Host{Name: "jump", Address: "10.0.0.70", Port: 22, Username: "ubuntu",
+		AuthType: "key", KeyPath: "/home/ops/.ssh/id_ed25519"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	syslogAt := now.Add(-2 * time.Minute).Format(time.RFC3339Nano)
+	agentAt := now.Add(-time.Minute).Format(time.RFC3339Nano)
+	if err := s.AddHostEvents(hostA.ID, []HostEvent{
+		{EventID: "last-syslog-a", Source: "syslog", Category: "network_wifi", Severity: "info", Message: "wifi", OccurredAt: syslogAt},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddHostEvents(hostB.ID, []HostEvent{
+		{EventID: "last-syslog-b", Source: "syslog", Category: "syslog", Severity: "info", Message: "syslog", OccurredAt: syslogAt},
+		{EventID: "last-agent-b", Source: "journal", Category: "syslog", Severity: "info", Message: "later agent event", OccurredAt: agentAt},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	last, err := s.HostLastSyslog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last[hostA.ID] != syslogAt || last[hostB.ID] != syslogAt {
+		t.Fatalf("unexpected last syslog map: %+v", last)
+	}
+}
+
 func TestSummarizeHostEventsEmpty(t *testing.T) {
 	s := openAuthTestStore(t)
 	summary, err := s.SummarizeHostEvents("")

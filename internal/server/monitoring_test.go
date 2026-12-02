@@ -1282,6 +1282,38 @@ func TestHostEventAckAPI(t *testing.T) {
 	_ = resp.Body.Close()
 }
 
+func TestHostListIncludesLastSyslog(t *testing.T) {
+	ts, db := testServer(t)
+	host, err := db.CreateHost(store.Host{Name: "NAS-Backup", Address: "192.168.6.21", AuthType: "network"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	occurredAt := time.Now().UTC().Add(-2 * time.Minute).Format(time.RFC3339Nano)
+	if err := db.AddHostEvents(host.ID, []store.HostEvent{
+		{EventID: "last-syslog-api", Source: "syslog", Category: "syslog", Severity: "info", Message: "backup complete", OccurredAt: occurredAt},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resp := request(t, http.MethodGet, ts.URL+"/api/v1/hosts", "test-token", "")
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		t.Fatalf("hosts request failed: %d %s", resp.StatusCode, raw)
+	}
+	var listed struct {
+		Hosts      []store.Host      `json:"hosts"`
+		LastSyslog map[string]string `json:"last_syslog"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&listed); err != nil {
+		_ = resp.Body.Close()
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if len(listed.Hosts) != 1 || listed.LastSyslog[host.ID] != occurredAt {
+		t.Fatalf("unexpected host list response: %+v", listed)
+	}
+}
+
 func TestEventsHostFilterAPI(t *testing.T) {
 	ts, db := testServer(t)
 	udm, err := db.CreateHost(store.Host{Name: "udm", Address: "192.168.4.1", AuthType: "network"})

@@ -115,6 +115,29 @@ func (s *Store) ListHostEvents(limit int) ([]HostEvent, error) {
 	return s.ListHostEventsQuery(limit, HostEventFilter{})
 }
 
+// HostLastSyslog returns the most recent accepted syslog timestamp per host.
+// It is independent of the bounded event list, so a noisy host cannot hide
+// another host's syslog activity.
+func (s *Store) HostLastSyslog() (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT host_id,MAX(occurred_at) FROM host_events
+		WHERE source='syslog' GROUP BY host_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	last := make(map[string]string)
+	for rows.Next() {
+		var hostID, occurredAt string
+		if err := rows.Scan(&hostID, &occurredAt); err != nil {
+			return nil, err
+		}
+		if hostID != "" && occurredAt != "" {
+			last[hostID] = occurredAt
+		}
+	}
+	return last, rows.Err()
+}
+
 // HostEventFilter selects retained events for the dashboard. HostIDs can be
 // included or excluded; an empty list covers all hosts.
 type HostEventFilter struct {
