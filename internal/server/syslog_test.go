@@ -226,12 +226,14 @@ func TestHandleSyslogMessageFromSSHHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.handleSyslogMessage("10.0.0.61", `<134>Nov 28 02:00:00 linux01 sshd: Failed password for admin`)
+	app.handleSyslogMessage("10.0.0.61", `<134>Dec 02 04:35:25 linux01 sshd-session[1369748]: Connection closed by invalid user evoow 35.210.252.214 port 49588 [preauth]`)
 	events, err := db.ListHostEvents(10)
 	if err != nil || len(events) != 1 {
 		t.Fatalf("events: %+v %v", events, err)
 	}
-	if events[0].HostID != host.ID || events[0].Category != "auth_failure" || events[0].Severity != "critical" {
+	if events[0].HostID != host.ID || events[0].Category != "auth_failure" ||
+		events[0].Severity != "critical" || events[0].Username != "evoow" ||
+		events[0].RemoteIP != "35.210.252.214" {
 		t.Fatalf("unexpected Linux syslog event: %+v", events[0])
 	}
 }

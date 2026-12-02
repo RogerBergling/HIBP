@@ -2002,9 +2002,12 @@ read-only `auth_type=network` hosts. They have no SSH actions:
   classified as `auth_failure` / `critical`. All event ingestion paths
   normalize stored auth-failure severity to `critical`. This includes QNAP
   `Action: Login Fail` messages; the QNAP `Users:` and `Source IP:` fields are
-  stored as the event user and source IP. Hostapd RADIUS accounting
-  start/stop messages and MediaTek/Ralink `mc2uc` driver counters are treated as
-  `network_wifi` activity, not authentication failures or warnings.
+  stored as the event user and source IP. SSH lines such as
+  `Connection closed by invalid user evoow 203.0.113.5 port 49588` are parsed
+  for the username and source IP even when the message omits `from`. Hostapd
+  RADIUS accounting start/stop messages and MediaTek/Ralink `mc2uc` driver
+  counters are treated as `network_wifi` activity, not authentication failures
+  or warnings.
 - **Syslog policies.** **Settings → Syslog policies** adds fleet- or host-scoped
   rules that can reclassify or suppress noisy syslog. Policies never delete
   events. A suppressed event is retained, excluded from dashboard counts and

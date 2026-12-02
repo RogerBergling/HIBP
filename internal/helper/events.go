@@ -28,10 +28,13 @@ type Event struct {
 }
 
 var (
-	failedPasswordPattern  = regexp.MustCompile(`(?i)failed password for (?:invalid user )?([^ ]+) from ([0-9a-f:.]+)`)
-	failedPublicKeyPattern = regexp.MustCompile(`(?i)failed publickey for (?:invalid user )?([^ ]+) from ([0-9a-f:.]+)`)
-	invalidUserPattern     = regexp.MustCompile(`(?i)invalid user ([^ ]+) from ([0-9a-f:.]+)`)
-	sudoUserPattern        = regexp.MustCompile(`(?i)\buser=([^ ]+)`)
+	failedPasswordPattern     = regexp.MustCompile(`(?i)failed password for (?:invalid user )?([^ ]+) from ([0-9a-f:.]+)`)
+	failedPublicKeyPattern    = regexp.MustCompile(`(?i)failed publickey for (?:invalid user )?([^ ]+) from ([0-9a-f:.]+)`)
+	invalidUserPattern        = regexp.MustCompile(`(?i)invalid user ([^ ]+)(?: from)? ([0-9a-f:.]+)`)
+	authenticatingUserPattern = regexp.MustCompile(`(?i)authenticating user ([^ ]+)(?: from)? ([0-9a-f:.]+)`)
+	sshConnectionIPPattern    = regexp.MustCompile(`(?i)(?:connection closed by|connection reset by|disconnected from|received disconnect from|did not receive identification string from) ([0-9a-f:.]+)`)
+	sudoUserPattern           = regexp.MustCompile(`(?i)\buser=([^ ]+)`)
+	pamRemoteIPPattern        = regexp.MustCompile(`(?i)\brhost=([0-9a-f:.]+)`)
 )
 
 func collectEvents(ctx context.Context) ([]Event, error) {
@@ -94,7 +97,7 @@ func parseJournalEvent(line string) (Event, bool) {
 	if category == "" {
 		return Event{}, false
 	}
-	username, remoteIP := eventIdentity(message)
+	username, remoteIP := EventIdentity(message)
 	occurred := journalTimestamp(raw["__REALTIME_TIMESTAMP"])
 	cursor := journalString(raw["__CURSOR"])
 	if cursor == "" {
@@ -169,14 +172,29 @@ func classifyEvent(message, unit, identifier string) (string, string) {
 	return "", ""
 }
 
-func eventIdentity(message string) (string, string) {
-	for _, pattern := range []*regexp.Regexp{failedPasswordPattern, failedPublicKeyPattern, invalidUserPattern} {
+// EventIdentity extracts a username and remote IP from common SSH, sudo, and
+// PAM auth log lines. Some sshd messages omit "from" (for example
+// "Connection closed by invalid user root 192.0.2.10 port 22"), so the parser
+// accepts both forms.
+func EventIdentity(message string) (string, string) {
+	for _, pattern := range []*regexp.Regexp{failedPasswordPattern, failedPublicKeyPattern,
+		invalidUserPattern, authenticatingUserPattern} {
 		if matches := pattern.FindStringSubmatch(message); len(matches) == 3 {
 			return matches[1], matches[2]
 		}
 	}
+	if matches := sshConnectionIPPattern.FindStringSubmatch(message); len(matches) == 2 {
+		return "", matches[1]
+	}
 	if matches := sudoUserPattern.FindStringSubmatch(message); len(matches) == 2 {
-		return matches[1], ""
+		remoteIP := ""
+		if remote := pamRemoteIPPattern.FindStringSubmatch(message); len(remote) == 2 {
+			remoteIP = remote[1]
+		}
+		return matches[1], remoteIP
+	}
+	if matches := pamRemoteIPPattern.FindStringSubmatch(message); len(matches) == 2 {
+		return "", matches[1]
 	}
 	return "", ""
 }
@@ -197,7 +215,7 @@ func collectAuthFileEvents() []Event {
 			if category != "auth_failure" {
 				continue
 			}
-			username, remoteIP := eventIdentity(line)
+			username, remoteIP := EventIdentity(line)
 			events = append(events, Event{
 				EventID: hashEvent(path, line), Source: path,
 				Category: category, Severity: severity,

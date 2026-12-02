@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RogerBergling/hibp/internal/helper"
 	"github.com/RogerBergling/hibp/internal/store"
 )
 
@@ -229,6 +230,15 @@ func (s *Server) handleSyslogMessage(sourceIP, line string) {
 			"unifi_username", "username", "user"), 128)
 		if value := msg.CEF.firstExtension("src", "source", "unificlientip", "clientip"); value != "" {
 			remoteIP = truncateEventField(value, 64)
+		}
+	}
+	if decision.Category == "auth_failure" {
+		parsedUser, parsedIP := helper.EventIdentity(message)
+		if username == "" && parsedUser != "" {
+			username = truncateEventField(parsedUser, 128)
+		}
+		if parsedIP != "" {
+			remoteIP = truncateEventField(parsedIP, 64)
 		}
 	}
 	if username == "" {
