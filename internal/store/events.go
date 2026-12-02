@@ -112,23 +112,85 @@ func (s *Store) AddHostEvents(hostID string, events []HostEvent) error {
 }
 
 func (s *Store) ListHostEvents(limit int) ([]HostEvent, error) {
-	return s.listHostEvents(limit, "", "", false)
+	return s.ListHostEventsQuery(limit, HostEventFilter{})
+}
+
+// HostEventFilter selects retained events for the dashboard. HostIDs can be
+// included or excluded; an empty list covers all hosts.
+type HostEventFilter struct {
+	Since             string
+	Severity          string
+	IncludeSuppressed bool
+	HostIDs           []string
+	ExcludeHosts      bool
+}
+
+func hostEventClauses(filter HostEventFilter, withSeverity bool) ([]string, []any) {
+	clauses := make([]string, 0, 4)
+	args := []any{}
+	if filter.Since != "" {
+		clauses = append(clauses, "occurred_at>=?")
+		args = append(args, filter.Since)
+	}
+	if withSeverity && filter.Severity != "" {
+		clauses = append(clauses, "severity=?")
+		args = append(args, filter.Severity)
+	}
+	if !filter.IncludeSuppressed {
+		clauses = append(clauses, "suppressed=0")
+	}
+	if len(filter.HostIDs) > 0 {
+		seen := make(map[string]bool, len(filter.HostIDs))
+		hostIDs := make([]string, 0, len(filter.HostIDs))
+		for _, hostID := range filter.HostIDs {
+			hostID = strings.TrimSpace(hostID)
+			if hostID == "" || seen[hostID] {
+				continue
+			}
+			seen[hostID] = true
+			hostIDs = append(hostIDs, hostID)
+		}
+		if len(hostIDs) > 0 {
+			placeholders := make([]string, len(hostIDs))
+			for index, hostID := range hostIDs {
+				placeholders[index] = "?"
+				args = append(args, hostID)
+			}
+			operator := "IN"
+			if filter.ExcludeHosts {
+				operator = "NOT IN"
+			}
+			clauses = append(clauses, "host_id "+operator+" ("+strings.Join(placeholders, ",")+")")
+		}
+	}
+	return clauses, args
+}
+
+func whereClause(clauses []string) string {
+	if len(clauses) == 0 {
+		return ""
+	}
+	return " WHERE " + strings.Join(clauses, " AND ")
 }
 
 // ListHostEventsFiltered optionally restricts the list to one severity so a
 // dashboard severity filter can reach events older than the newest page.
 // Suppressed events are excluded.
 func (s *Store) ListHostEventsFiltered(limit int, since, severity string) ([]HostEvent, error) {
-	return s.listHostEvents(limit, since, severity, false)
+	return s.ListHostEventsQuery(limit, HostEventFilter{Since: since, Severity: severity})
 }
 
 // ListHostEventsFilteredIncludingSuppressed returns events with an explicit
 // choice about suppressed rows. Suppressed events are always retained.
 func (s *Store) ListHostEventsFilteredIncludingSuppressed(limit int, since, severity string, includeSuppressed bool) ([]HostEvent, error) {
-	return s.listHostEvents(limit, since, severity, includeSuppressed)
+	return s.ListHostEventsQuery(limit, HostEventFilter{
+		Since: since, Severity: severity, IncludeSuppressed: includeSuppressed,
+	})
 }
 
-func (s *Store) listHostEvents(limit int, since, severity string, includeSuppressed bool) ([]HostEvent, error) {
+// ListHostEventsQuery applies the dashboard window, severity, suppression, and
+// host include/exclude filters.
+func (s *Store) ListHostEventsQuery(limit int, filter HostEventFilter) ([]HostEvent, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
@@ -136,22 +198,8 @@ func (s *Store) listHostEvents(limit int, since, severity string, includeSuppres
 		remote_ip,message,occurred_at,received_at,original_category,original_severity,
 		policy_id,policy_name,suppressed,guardrail,acknowledged_at,acknowledged_by,
 		acknowledgement_note FROM host_events`
-	where := make([]string, 0, 3)
-	args := []any{}
-	if since != "" {
-		where = append(where, "occurred_at>=?")
-		args = append(args, since)
-	}
-	if severity != "" {
-		where = append(where, "severity=?")
-		args = append(args, severity)
-	}
-	if !includeSuppressed {
-		where = append(where, "suppressed=0")
-	}
-	if len(where) > 0 {
-		query += " WHERE " + strings.Join(where, " AND ")
-	}
+	clauses, args := hostEventClauses(filter, true)
+	query += whereClause(clauses)
 	query += " ORDER BY id DESC LIMIT ?"
 	args = append(args, limit)
 	rows, err := s.db.Query(query, args...)
@@ -217,29 +265,22 @@ func (s *Store) SummarizeHostEvents(since string) (HostEventSummary, error) {
 // suppressed events are retained. An empty since value covers every retained
 // event.
 func (s *Store) SummarizeHostEventsIncludingSuppressed(since string, includeSuppressed bool) (HostEventSummary, error) {
+	return s.SummarizeHostEventsQuery(HostEventFilter{Since: since, IncludeSuppressed: includeSuppressed})
+}
+
+// SummarizeHostEventsQuery aggregates the same filtered view as the event list.
+func (s *Store) SummarizeHostEventsQuery(filter HostEventFilter) (HostEventSummary, error) {
 	summary := HostEventSummary{
 		Categories: make([]HostEventSummaryItem, 0),
 		Hosts:      make([]HostEventSummaryItem, 0),
 	}
-	filters := make([]string, 0, 2)
-	args := []any{}
-	if since != "" {
-		filters = append(filters, "occurred_at>=?")
-		args = append(args, since)
-	}
-	if !includeSuppressed {
-		filters = append(filters, "suppressed=0")
-	}
-	where := ""
-	if len(filters) > 0 {
-		where = " WHERE " + strings.Join(filters, " AND ")
-	}
-	suppressedQuery := "SELECT COUNT(*) FROM host_events WHERE suppressed=1"
-	suppressedArgs := []any{}
-	if since != "" {
-		suppressedQuery = "SELECT COUNT(*) FROM host_events WHERE occurred_at>=? AND suppressed=1"
-		suppressedArgs = append(suppressedArgs, since)
-	}
+	filters, args := hostEventClauses(filter, false)
+	where := whereClause(filters)
+	suppressedFilter := filter
+	suppressedFilter.IncludeSuppressed = true
+	suppressedClauses, suppressedArgs := hostEventClauses(suppressedFilter, false)
+	suppressedClauses = append(suppressedClauses, "suppressed=1")
+	suppressedQuery := "SELECT COUNT(*) FROM host_events" + whereClause(suppressedClauses)
 	if err := s.db.QueryRow(suppressedQuery, suppressedArgs...).Scan(&summary.Suppressed); err != nil {
 		return summary, err
 	}

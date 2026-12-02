@@ -227,6 +227,16 @@ code { background: rgba(139, 160, 189, .10); padding: 1px 4px; border-radius: 4p
 .stat-value { font-size: 29px; font-weight: 780; letter-spacing: -.03em; margin-top: 9px; }
 .stat-value small { font-size: 11px; color: var(--muted); font-weight: 500; letter-spacing: 0; margin-left: 4px; }
 .stat-foot { margin-top: 5px; font-size: 10.5px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
+.stat-clickable { cursor: pointer; transition: border-color .15s ease, background .15s ease, transform .15s ease; }
+.stat-clickable:hover { border-color: #2b405f; background: linear-gradient(165deg, rgba(22, 38, 63, .98), rgba(12, 22, 38, .98)); transform: translateY(-1px); }
+.stat-clickable:focus-visible { outline: 2px solid rgba(45, 212, 191, .55); outline-offset: 2px; }
+.attention-list { display: flex; flex-direction: column; padding: 4px 0 8px; }
+.attention-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 7px 15px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 10.5px; text-align: left; cursor: pointer; }
+.attention-row:hover { background: rgba(139, 160, 189, .05); color: var(--text); }
+.attention-row b { font-weight: 700; font-variant-numeric: tabular-nums; }
+.attention-row b.critical { color: var(--red); }
+.attention-row b.warn { color: var(--amber); }
+.attention-row b.ok { color: var(--green); }
 .security-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .security-card { position: relative; display: flex; flex-direction: column; overflow: hidden; text-align: left; padding: 14px 15px; border: 1px solid var(--border); border-left: 3px solid var(--muted-2); border-radius: 11px; background: linear-gradient(160deg, rgba(18, 30, 51, .95), rgba(11, 19, 33, .95)); color: var(--text); font: inherit; cursor: pointer; }
 .security-card::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(240px 90px at 100% 0%, rgba(91, 157, 255, .07), transparent 70%); }
@@ -267,8 +277,14 @@ code { background: rgba(139, 160, 189, .10); padding: 1px 4px; border-radius: 4p
 .security-bar-count { min-width: 44px; text-align: right; color: var(--text); font-size: 10px; font-variant-numeric: tabular-nums; }
 .security-bar-count small { display: block; color: var(--muted-2); font-size: 8px; }
 .security-breakdown-empty { padding: 10px 0 6px; color: var(--muted-2); font-size: 10px; }
-.security-filter-bar { display: grid; grid-template-columns: 130px 145px 150px minmax(180px, 1fr) auto; gap: 10px; align-items: end; }
+.security-filter-bar { display: grid; grid-template-columns: 120px 140px 150px 150px minmax(170px, 1fr) auto; gap: 10px; align-items: end; }
 .security-filter-bar .btn { min-height: 35px; }
+.security-filter-bar > .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.security-filter-bar .field > span { color: var(--muted); font-size: 10.5px; font-weight: 600; }
+.security-filter-bar .field > .btn { width: 100%; justify-content: flex-start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.event-host-filter-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.event-host-filter-summary.hidden { display: none; }
+.event-host-filter-summary .filter-mode-label { color: var(--muted); font-size: 10px; font-weight: 650; text-transform: uppercase; letter-spacing: .05em; }
 .security-search { min-width: 0; }
 .trend-up { color: var(--green); font-weight: 650; }
 .trend-warn { color: var(--amber); font-weight: 650; }
@@ -536,6 +552,11 @@ label.field .password-field input:focus { border-color: transparent; box-shadow:
 @media (max-width: 980px) {
   .security-cards, .security-breakdowns { grid-template-columns: 1fr; }
 }
+@media (max-width: 720px) {
+  .stats { grid-template-columns: 1fr; }
+  .security-filter-bar { grid-template-columns: 1fr; }
+  .security-filter-bar .btn { width: 100%; justify-content: center; }
+}
 
 .input-with-button { display: flex; gap: 6px; align-items: center; }
 .input-with-button input { flex: 1; min-width: 0; }
@@ -566,6 +587,15 @@ label.field.checkbox-field input { width: auto; accent-color: #14b8a6; }
 .field-note { margin: 0; color: var(--muted-2); font-size: 10px; line-height: 1.5; }
 .form-row.assignment-controls { grid-template-columns: minmax(110px, .65fr) minmax(180px, 1.35fr) auto; align-items: end; }
 .field-static { min-height: 35px; display: flex; align-items: center; border: 1px dashed var(--border); border-radius: 7px; padding: 0 9px; color: var(--muted-2); font-size: 10.5px; background: #08101d; }
+.event-host-link { border: 0; background: transparent; color: #7db2ff; font: inherit; padding: 0; cursor: pointer; text-align: left; }
+.event-host-link:hover { color: #5eead4; text-decoration: underline; }
+.event-host-list { max-height: 320px; overflow: auto; border: 1px solid var(--border-soft); border-radius: 8px; background: #07101c; }
+.event-host-row { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-bottom: 1px solid rgba(29, 44, 70, .55); cursor: pointer; font-size: 11px; color: var(--text); }
+.event-host-row:last-child { border-bottom: 0; }
+.event-host-row:hover { background: rgba(139, 160, 189, .05); }
+.event-host-row input { accent-color: #14b8a6; margin: 0; }
+.event-host-row .muted { margin-left: auto; font-size: 9.5px; white-space: nowrap; }
+.event-host-empty { padding: 14px; color: var(--muted); font-size: 10.5px; text-align: center; }
 .assignment-chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 24px; align-items: center; }
 .assignment-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 8px; border: 1px solid var(--border); border-radius: 999px; background: #0a1220; color: #cbd9ec; font-size: 10px; }
 .assignment-chip.incompatible { border-color: rgba(244, 183, 64, .5); }
@@ -716,6 +746,9 @@ tr.event-row:focus-visible { outline: 2px solid rgba(45, 212, 191, .55); outline
 [data-theme="light"] .crumb b,
 [data-theme="light"] .file-name,
 [data-theme="light"] .assignment-chip { color: #172033; }
+[data-theme="light"] .event-host-list { background: #fff; }
+[data-theme="light"] .event-host-row:hover { background: #f1f5fb; }
+[data-theme="light"] .attention-row:hover { background: rgba(37, 99, 235, .05); }
 [data-theme="light"] .file-list,
 [data-theme="light"] .fleet-update-list,
 [data-theme="light"] .preview-group,

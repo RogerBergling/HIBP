@@ -51,6 +51,52 @@ func TestSummarizeHostEvents(t *testing.T) {
 	}
 }
 
+func TestHostEventHostFilter(t *testing.T) {
+	s := openAuthTestStore(t)
+	hostA, err := s.CreateHost(Host{Name: "udm", Address: "192.168.4.1", AuthType: "network"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostB, err := s.CreateHost(Host{
+		Name: "jump", Address: "10.0.0.70", Port: 22, Username: "ubuntu",
+		AuthType: "key", KeyPath: "/home/ops/.ssh/id_ed25519",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if err := s.AddHostEvents(hostA.ID, []HostEvent{
+		{EventID: "filter-a1", Source: "syslog", Category: "network_wifi", Severity: "warning", Message: "wifi", OccurredAt: now},
+		{EventID: "filter-a2", Source: "syslog", Category: "syslog", Severity: "info", Message: "syslog", OccurredAt: now},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddHostEvents(hostB.ID, []HostEvent{
+		{EventID: "filter-b1", Source: "/var/log/auth.log", Category: "auth_failure", Severity: "critical", Message: "ssh failure", OccurredAt: now},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	include := HostEventFilter{HostIDs: []string{hostB.ID}}
+	events, err := s.ListHostEventsQuery(10, include)
+	if err != nil || len(events) != 1 || events[0].HostID != hostB.ID {
+		t.Fatalf("include list: %+v %v", events, err)
+	}
+	summary, err := s.SummarizeHostEventsQuery(include)
+	if err != nil || summary.Total != 1 || summary.Critical != 1 || len(summary.Hosts) != 1 ||
+		summary.Hosts[0].Name != hostB.ID {
+		t.Fatalf("include summary: %+v %v", summary, err)
+	}
+	exclude := HostEventFilter{HostIDs: []string{hostA.ID}, ExcludeHosts: true}
+	events, err = s.ListHostEventsQuery(10, exclude)
+	if err != nil || len(events) != 1 || events[0].HostID != hostB.ID {
+		t.Fatalf("exclude list: %+v %v", events, err)
+	}
+	summary, err = s.SummarizeHostEventsQuery(exclude)
+	if err != nil || summary.Total != 1 || summary.Critical != 1 {
+		t.Fatalf("exclude summary: %+v %v", summary, err)
+	}
+}
+
 func TestSummarizeHostEventsEmpty(t *testing.T) {
 	s := openAuthTestStore(t)
 	summary, err := s.SummarizeHostEvents("")

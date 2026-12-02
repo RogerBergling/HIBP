@@ -483,6 +483,29 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"alerts": events})
 }
 
+func parseEventHostFilter(r *http.Request) ([]string, bool) {
+	query := r.URL.Query()
+	exclude := strings.EqualFold(strings.TrimSpace(query.Get("host_mode")), "exclude")
+	raw := append([]string{}, query["host_id"]...)
+	for _, value := range query["hosts"] {
+		raw = append(raw, strings.Split(value, ",")...)
+	}
+	seen := make(map[string]bool, len(raw))
+	hostIDs := make([]string, 0, len(raw))
+	for _, hostID := range raw {
+		hostID = strings.TrimSpace(hostID)
+		if hostID == "" || seen[hostID] {
+			continue
+		}
+		seen[hostID] = true
+		hostIDs = append(hostIDs, hostID)
+		if len(hostIDs) >= 200 {
+			break
+		}
+	}
+	return hostIDs, exclude
+}
+
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	limit := 200
 	if raw := r.URL.Query().Get("limit"); raw != "" {
@@ -499,7 +522,12 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	includeSuppressed := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("include_suppressed")), "1") ||
 		strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("include_suppressed")), "true")
-	events, err := s.store.ListHostEventsFilteredIncludingSuppressed(limit, since, severity, includeSuppressed)
+	hostIDs, excludeHosts := parseEventHostFilter(r)
+	filter := store.HostEventFilter{
+		Since: since, Severity: severity, IncludeSuppressed: includeSuppressed,
+		HostIDs: hostIDs, ExcludeHosts: excludeHosts,
+	}
+	events, err := s.store.ListHostEventsQuery(limit, filter)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -507,14 +535,21 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if events == nil {
 		events = []store.HostEvent{}
 	}
-	summary, err := s.store.SummarizeHostEventsIncludingSuppressed(since, includeSuppressed)
+	summary, err := s.store.SummarizeHostEventsQuery(filter)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	hostMode := ""
+	if len(hostIDs) > 0 {
+		hostMode = "include"
+		if excludeHosts {
+			hostMode = "exclude"
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"events": events, "summary": summary, "window": window, "severity": severity,
-		"include_suppressed": includeSuppressed,
+		"include_suppressed": includeSuppressed, "host_ids": hostIDs, "host_mode": hostMode,
 	})
 }
 

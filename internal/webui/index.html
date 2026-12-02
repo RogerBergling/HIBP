@@ -254,22 +254,18 @@
             <div class="card-head">
               <div class="card-title">Hosts</div>
               <div class="card-sub" id="hosts-sub">0 hosts</div>
-              <div class="card-actions"><button class="link-button" id="table-runbook-selected" type="button" disabled>Runbook</button><button class="link-button" id="table-facts-selected" type="button" disabled title="Facts also refresh automatically on the configured interval; click to collect now">Collect facts</button><button class="link-button" id="table-patch-selected" type="button" disabled>Patch selected</button><button class="link-button" id="table-cleanup-selected" type="button" disabled>Clean up unused</button><button class="link-button" id="table-reboot-selected" type="button" disabled>Reboot selected</button><button class="link-button" id="table-update-selected" type="button" disabled>Setup selected</button><button class="link-button" id="table-update-helpers" type="button">Update helpers</button><button class="link-button" id="table-ssh-config">SSH config</button><button class="link-button" id="table-cmdb">CMDB import</button><button class="link-button" id="table-import">Import CSV</button></div>
+              <div class="card-actions"><button class="link-button" id="dashboard-manage-hosts" type="button">Manage hosts</button></div>
             </div>
             <div class="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th style="width:3%"><input type="checkbox" class="row-select" id="hosts-select-all" aria-label="Select all hosts" title="Select all hosts"></th>
-                    <th style="width:15%">Host</th>
-                    <th style="width:12%">OS</th>
-                    <th style="width:12%" title="Build reported by the installed helper">Agent</th>
-                    <th style="width:7%">Pending</th>
-                    <th style="width:9%">Last check</th>
-                    <th style="width:6%">Uptime</th>
-                    <th style="width:6%">Reboot</th>
-                    <th style="width:9%">Status</th>
-                    <th style="width:21%">Actions</th>
+                    <th style="width:28%">Host</th>
+                    <th style="width:18%">OS</th>
+                    <th style="width:18%">Status</th>
+                    <th style="width:16%">Last check</th>
+                    <th style="width:8%">Uptime</th>
+                    <th style="width:12%">Actions</th>
                   </tr>
                 </thead>
                 <tbody id="hosts-body"></tbody>
@@ -285,29 +281,16 @@
           <aside class="side">
             <section class="card">
               <div class="card-head">
+                <div class="card-title">Fleet attention</div>
+              </div>
+              <div class="attention-list" id="dashboard-attention"></div>
+            </section>
+            <section class="card">
+              <div class="card-head">
                 <div class="card-title">Audit chain</div>
                 <div class="card-actions"><button class="link-button" id="verify-audit">Verify</button></div>
               </div>
               <div class="audit-mini" id="audit-mini"></div>
-            </section>
-            <section class="card">
-              <div class="card-head"><div class="card-title">M1 status</div></div>
-              <div class="status-list">
-                <div><span>Encrypted database</span><b class="ok">SQLCipher</b></div>
-                <div><span>UI authentication</span><b class="ok">password + MFA</b></div>
-                <div><span>Second factor</span><b class="ok">TOTP + passkey</b></div>
-                <div><span>Host key policy</span><b class="ok">TOFU + approval</b></div>
-                <div><span>Target helper</span><b class="ok">fixed actions + fleet install</b></div>
-                <div><span>Password SSH</span><b class="ok">manual prompt only</b></div>
-                <div><span>Sudo</span><b class="ok">NOPASSWD or manual prompt</b></div>
-              </div>
-            </section>
-            <section class="card">
-              <div class="card-head"><div class="card-title">Next step</div></div>
-              <div class="next-step">
-                <p>Trust a host key, click Setup to install the helper, collect facts, then run a dry-run patch check.</p>
-                <p class="muted">Real patching requires the root-owned helper on the target.</p>
-              </div>
             </section>
           </aside>
         </div>
@@ -498,6 +481,10 @@
               <option value="info">Info</option>
             </select>
           </label>
+          <div class="field">
+            <span>Hosts</span>
+            <button class="btn" id="event-host-filter" type="button" title="Choose hosts to include or exclude">All hosts</button>
+          </div>
           <label class="field">Source
             <select id="event-source-filter"><option value="">All sources</option></select>
           </label>
@@ -506,6 +493,7 @@
           </label>
           <button class="btn" id="event-filters-reset" type="button">Reset filters</button>
         </div>
+        <div class="event-host-filter-summary hidden" id="event-host-filter-summary"></div>
         <section class="card table-card" id="events-table-card">
           <div class="card-head">
             <div class="card-title">Events</div>

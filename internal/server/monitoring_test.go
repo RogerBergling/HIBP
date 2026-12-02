@@ -1282,6 +1282,69 @@ func TestHostEventAckAPI(t *testing.T) {
 	_ = resp.Body.Close()
 }
 
+func TestEventsHostFilterAPI(t *testing.T) {
+	ts, db := testServer(t)
+	udm, err := db.CreateHost(store.Host{Name: "udm", Address: "192.168.4.1", AuthType: "network"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jump, err := db.CreateHost(store.Host{
+		Name: "jump", Address: "10.0.0.70", Port: 22, Username: "ubuntu",
+		AuthType: "key", KeyPath: "/home/ops/.ssh/id_ed25519",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if err := db.AddHostEvents(udm.ID, []store.HostEvent{
+		{EventID: "host-filter-udm", Source: "syslog", Category: "network_wifi", Severity: "warning", Message: "wifi noise", OccurredAt: now},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddHostEvents(jump.ID, []store.HostEvent{
+		{EventID: "host-filter-jump", Source: "/var/log/auth.log", Category: "auth_failure", Severity: "critical", Message: "ssh failure", OccurredAt: now},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	type eventsResponse struct {
+		Events  []store.HostEvent      `json:"events"`
+		Summary store.HostEventSummary `json:"summary"`
+		HostIDs []string               `json:"host_ids"`
+		Mode    string                 `json:"host_mode"`
+	}
+	load := func(url string) eventsResponse {
+		t.Helper()
+		resp := request(t, http.MethodGet, ts.URL+url, "test-token", "")
+		if resp.StatusCode != http.StatusOK {
+			raw, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			t.Fatalf("%s failed: %d %s", url, resp.StatusCode, raw)
+		}
+		var parsed eventsResponse
+		if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+			_ = resp.Body.Close()
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return parsed
+	}
+	onlyJump := load("/api/v1/events?window=24h&host_id=" + jump.ID)
+	if len(onlyJump.Events) != 1 || onlyJump.Events[0].HostID != jump.ID ||
+		onlyJump.Summary.Total != 1 || onlyJump.Summary.Critical != 1 ||
+		onlyJump.Mode != "include" || len(onlyJump.HostIDs) != 1 {
+		t.Fatalf("unexpected include response: %+v", onlyJump)
+	}
+	excludeUDM := load("/api/v1/events?window=24h&host_mode=exclude&host_id=" + udm.ID)
+	if len(excludeUDM.Events) != 1 || excludeUDM.Events[0].HostID != jump.ID ||
+		excludeUDM.Summary.Total != 1 || excludeUDM.Mode != "exclude" {
+		t.Fatalf("unexpected exclude response: %+v", excludeUDM)
+	}
+	all := load("/api/v1/events?window=24h")
+	if len(all.Events) != 2 || all.Summary.Total != 2 || all.Mode != "" {
+		t.Fatalf("unexpected unfiltered response: %+v", all)
+	}
+}
+
 func TestClearEventsAndAlertsAPI(t *testing.T) {
 	ts, db := testServer(t)
 	host, err := db.CreateHost(store.Host{

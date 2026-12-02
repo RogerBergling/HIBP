@@ -11,9 +11,13 @@ const state = {
   alerts: [],
   events: [],
   eventSummary: null,
+  fleetEvents: [],
+  fleetEventSummary: null,
   eventWindow: '24h',
   eventSeverity: '',
   eventIncludeSuppressed: false,
+  eventHostMode: 'include',
+  eventHostIDs: [],
   eventRequest: 0,
   jobs: [],
   jobDetail: null,
@@ -913,14 +917,17 @@ async function loadAll(options = {}) {
   if (autoRefreshState.loading && !options.force) return;
   autoRefreshState.loading = true;
   const eventRequest = ++state.eventRequest;
+  const needsFleetSnapshot = eventHostFilterActive() || Boolean(state.eventSeverity) ||
+    state.eventIncludeSuppressed || (state.eventWindow || '24h') !== '24h';
   try {
-    const [status, hosts, audit, monitors, alerts, events, schedules, runs, jobs] = await Promise.all([
+    const [status, hosts, audit, monitors, alerts, events, fleetEvents, schedules, runs, jobs] = await Promise.all([
       api('/api/v1/status'),
       api('/api/v1/hosts'),
       api('/api/v1/audit?limit=200'),
       api('/api/v1/monitors'),
       api('/api/v1/alerts?limit=200'),
       api(eventsQuery(200)),
+      needsFleetSnapshot ? api('/api/v1/events?limit=200&window=24h') : Promise.resolve(null),
       api('/api/v1/schedules'),
       api('/api/v1/runs?limit=100'),
       api('/api/v1/jobs?limit=40'),
@@ -933,6 +940,14 @@ async function loadAll(options = {}) {
     if (eventRequest === state.eventRequest) {
       state.events = events.events || [];
       state.eventSummary = events.summary || null;
+      if (!fleetEvents) {
+        state.fleetEvents = state.events;
+        state.fleetEventSummary = state.eventSummary;
+      }
+    }
+    if (fleetEvents) {
+      state.fleetEvents = fleetEvents.events || [];
+      state.fleetEventSummary = fleetEvents.summary || null;
     }
     state.jobs = jobs.jobs || [];
     state.schedules = schedules.schedules || [];
@@ -1407,21 +1422,60 @@ function renderStatus() {
   updateUserDisplay();
 }
 
+function fleetEventSummaryData() {
+  const source = state.fleetEventSummary || state.eventSummary || {};
+  return {
+    total: Number(source.total) || 0,
+    critical: Number(source.critical) || 0,
+    warning: Number(source.warning) || 0,
+    suppressed: Number(source.suppressed) || 0,
+    acknowledged: Number(source.acknowledged) || 0,
+    acknowledged_critical: Number(source.acknowledged_critical) || 0,
+    acknowledged_warning: Number(source.acknowledged_warning) || 0,
+  };
+}
+
 function renderStats() {
   const total = state.hosts.length;
-  const pending = state.hosts.reduce((sum, host) => sum + ((host.facts && host.facts.pending_updates) || 0), 0);
-  const reboot = state.hosts.filter((host) => host.facts && host.facts.reboot_required).length;
   const reachable = state.hosts.filter((host) => host.status === 'reachable').length;
+  const unreachable = state.hosts.filter((host) => host.status === 'unreachable').length;
+  const monitors = monitorStatusCounts();
+  const security = fleetEventSummaryData();
+  const openMonitorAlarms = monitors.critical + monitors.warning;
+  const openCriticalEvents = Math.max(0, security.critical - security.acknowledged_critical);
+  const openWarningEvents = Math.max(0, security.warning - security.acknowledged_warning);
+  const openSecurity = openCriticalEvents + openWarningEvents;
   const cards = [
-    { label: 'Hosts managed', value: total, unit: 'hosts', foot: reachable + ' reachable', cls: '', icon: 'server' },
-    { label: 'Patches pending', value: pending, unit: 'updates', foot: state.hosts.filter((h) => h.facts && h.facts.pending_updates > 0).length + ' hosts need attention', cls: 'amber', icon: 'pending' },
-    { label: 'Reboot required', value: reboot, unit: 'hosts', foot: reboot ? 'review before rebooting' : 'none pending', cls: 'red', icon: 'reboot' },
-    { label: 'Facts collected', value: state.hosts.filter((h) => h.facts).length, unit: 'hosts', foot: 'last check timestamps below', cls: 'green', icon: 'check' },
+    {
+      label: 'Hosts managed', value: total, unit: 'hosts',
+      foot: reachable + ' reachable' + (unreachable ? ' · ' + unreachable + ' unreachable' : ''),
+      cls: '', icon: 'server', view: 'hosts',
+    },
+    {
+      label: 'Open monitor alarms', value: openMonitorAlarms, unit: 'alarms',
+      foot: monitors.critical + ' critical · ' + monitors.warning + ' warning' +
+        (monitors.acknowledged ? ' · ' + monitors.acknowledged + ' acknowledged' : ''),
+      cls: monitors.critical ? 'red' : openMonitorAlarms ? 'amber' : 'green', icon: 'pending', view: 'monitoring',
+    },
+    {
+      label: 'Open security events', value: openSecurity, unit: 'events',
+      foot: security.total + ' total in 24h' +
+        (security.acknowledged ? ' · ' + security.acknowledged + ' acknowledged' : ''),
+      cls: openCriticalEvents ? 'red' : openSecurity ? 'amber' : 'green', icon: 'pending', view: 'events',
+    },
+    {
+      label: 'Unreachable hosts', value: unreachable, unit: 'hosts',
+      foot: unreachable ? 'check SSH or SNMP connectivity' : 'all reachable',
+      cls: unreachable ? 'red' : 'green', icon: 'check', view: 'hosts',
+    },
   ];
   const container = $('stats');
   container.replaceChildren();
   for (const card of cards) {
-    const box = el('div', 'stat');
+    const box = el('div', 'stat stat-clickable');
+    box.tabIndex = 0;
+    box.setAttribute('role', 'button');
+    box.setAttribute('aria-label', card.label + ': ' + card.value + '. Open ' + card.view + '.');
     const top = el('div', 'stat-top');
     const iconBox = el('span', 'stat-icon ' + card.cls);
     iconBox.append(icon(card.icon));
@@ -1431,21 +1485,48 @@ function renderStats() {
     value.append(el('small', '', card.unit));
     box.append(value);
     box.append(el('div', 'stat-foot', card.foot));
+    const open = () => setView(card.view);
+    box.addEventListener('click', open);
+    box.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        open();
+      }
+    });
     container.append(box);
   }
-  $('page-sub').replaceChildren();
-  $('page-sub').append(
-    document.createTextNode(total + ' hosts · '),
-    el('b', '', pending + ' pending updates'),
-    document.createTextNode(' · ' + reboot + ' reboot required')
-  );
+  $('page-sub').textContent = total + ' hosts · ' + openMonitorAlarms + ' open monitor alarms · ' +
+    openSecurity + ' open security events' + (unreachable ? ' · ' + unreachable + ' unreachable' : '');
+  renderDashboardAttention(monitors, security);
   $('hosts-sub').textContent = total + ' hosts';
   $('hosts-page-sub').textContent = total + ' managed hosts';
   $('empty-state').classList.toggle('hidden', total !== 0);
 }
 
+function renderDashboardAttention(monitors, security) {
+  const container = $('dashboard-attention');
+  if (!container) return;
+  const unreachable = state.hosts.filter((host) => host.status === 'unreachable').length;
+  const rows = [
+    ['Critical monitor alarms', monitors.critical, 'critical', 'monitoring'],
+    ['Warning monitor alarms', monitors.warning, 'warn', 'monitoring'],
+    ['Acknowledged alarms', monitors.acknowledged, 'ok', 'monitoring'],
+    ['Open critical events', Math.max(0, security.critical - security.acknowledged_critical), 'critical', 'events'],
+    ['Open warning events', Math.max(0, security.warning - security.acknowledged_warning), 'warn', 'events'],
+    ['Unreachable hosts', unreachable, unreachable ? 'critical' : 'ok', 'hosts'],
+  ];
+  container.replaceChildren();
+  for (const [label, value, cls, view] of rows) {
+    const button = el('button', 'attention-row');
+    button.type = 'button';
+    button.append(el('span', '', label), el('b', cls, String(value)));
+    button.addEventListener('click', () => setView(view));
+    container.append(button);
+  }
+}
+
 function lastHostEvent(hostID) {
-  return (state.events || []).find((event) => event.host_id === hostID) || null;
+  return (state.fleetEvents || state.events || []).find((event) => event.host_id === hostID) || null;
 }
 
 function hostMonitorAlerts(hostID) {
@@ -1470,13 +1551,12 @@ function hostMonitorAlerts(hostID) {
 }
 
 function renderHosts() {
-  const rows = state.hosts.map(hostRow);
-  $('hosts-body').replaceChildren(...rows);
-  $('hosts-body-full').replaceChildren(...state.hosts.map(hostRow));
+  $('hosts-body').replaceChildren(...state.hosts.map((host) => hostRow(host, true)));
+  $('hosts-body-full').replaceChildren(...state.hosts.map((host) => hostRow(host, false)));
   syncHostSelection();
 }
 
-function hostRow(host) {
+function hostRow(host, compact = false) {
   const tr = el('tr');
   const facts = host.facts || {};
   const monitorAlert = hostMonitorAlerts(host.id);
@@ -1484,18 +1564,20 @@ function hostRow(host) {
   if (monitorAlert) tr.classList.add('host-row-alert-' + monitorAlert.status);
 
   const selectTd = el('td');
-  const select = el('input', 'row-select host-select');
-  select.type = 'checkbox';
-  select.dataset.hostId = host.id;
-  select.checked = state.selectedHosts.has(host.id);
-  select.title = 'Select ' + host.name + ' for a helper update';
-  select.setAttribute('aria-label', select.title);
-  select.addEventListener('change', () => {
-    if (select.checked) state.selectedHosts.add(host.id);
-    else state.selectedHosts.delete(host.id);
-    syncHostSelection();
-  });
-  selectTd.append(select);
+  if (!compact) {
+    const select = el('input', 'row-select host-select');
+    select.type = 'checkbox';
+    select.dataset.hostId = host.id;
+    select.checked = state.selectedHosts.has(host.id);
+    select.title = 'Select ' + host.name + ' for a helper update';
+    select.setAttribute('aria-label', select.title);
+    select.addEventListener('change', () => {
+      if (select.checked) state.selectedHosts.add(host.id);
+      else state.selectedHosts.delete(host.id);
+      syncHostSelection();
+    });
+    selectTd.append(select);
+  }
 
   const hostTd = el('td');
   const hostCell = el('div', 'host-cell');
@@ -1612,28 +1694,36 @@ function hostRow(host) {
   }
 
   const actionsTd = el('td');
-  const actions = el('div', 'actions');
-  actions.append(actionButton('Edit', () => showAddHostModal(host)));
-  if (host.auth_type !== 'network') {
-    actions.append(actionButton('Services', () => showHostDetails(host, 'services')));
-    actions.append(actionButton('Syslog', () => showSyslogSourcesModal(host)));
-  }
-  if (host.auth_type === 'agent') {
-    actions.append(actionButton('Agent token', () => showAgentTokenModal(host)));
-  } else if (host.auth_type === 'network') {
-    actions.append(actionButton('Network', () => showNetworkHostModal(host)));
+  if (compact) {
+    actionsTd.append(actionButton('Open', () => showHostDetails(host)));
   } else {
-    actions.append(actionButton('Test', () => testHost(host)));
-    actions.append(actionButton('Setup', () => bootstrapHost(host)));
-    actions.append(actionButton('Facts', () => collectFacts(host)));
-    actions.append(actionButton('Patch', () => showPatchModal(host)));
-    actions.append(actionButton('Cleanup', () => showCleanupModal(host)));
-    actions.append(actionButton('Reboot', () => rebootHost(host), 'danger'));
+    const actions = el('div', 'actions');
+    actions.append(actionButton('Edit', () => showAddHostModal(host)));
+    if (host.auth_type !== 'network') {
+      actions.append(actionButton('Services', () => showHostDetails(host, 'services')));
+      actions.append(actionButton('Syslog', () => showSyslogSourcesModal(host)));
+    }
+    if (host.auth_type === 'agent') {
+      actions.append(actionButton('Agent token', () => showAgentTokenModal(host)));
+    } else if (host.auth_type === 'network') {
+      actions.append(actionButton('Network', () => showNetworkHostModal(host)));
+    } else {
+      actions.append(actionButton('Test', () => testHost(host)));
+      actions.append(actionButton('Setup', () => bootstrapHost(host)));
+      actions.append(actionButton('Facts', () => collectFacts(host)));
+      actions.append(actionButton('Patch', () => showPatchModal(host)));
+      actions.append(actionButton('Cleanup', () => showCleanupModal(host)));
+      actions.append(actionButton('Reboot', () => rebootHost(host), 'danger'));
+    }
+    actions.append(actionButton('Delete', () => deleteHost(host), 'danger'));
+    actionsTd.append(actions);
   }
-  actions.append(actionButton('Delete', () => deleteHost(host), 'danger'));
-  actionsTd.append(actions);
 
-  tr.append(selectTd, hostTd, osTd, agentTd, pendingTd, checkTd, uptimeTd, rebootTd, statusTd, actionsTd);
+  if (compact) {
+    tr.append(hostTd, osTd, statusTd, checkTd, uptimeTd, actionsTd);
+  } else {
+    tr.append(selectTd, hostTd, osTd, agentTd, pendingTd, checkTd, uptimeTd, rebootTd, statusTd, actionsTd);
+  }
   return tr;
 }
 
@@ -2381,8 +2471,11 @@ function renderEventBreakdown(containerID, items, kind) {
     const label = kind === 'host' ? (host ? host.name : String(item.name || 'unknown').slice(0, 12)) : (item.name || 'unknown');
     const button = el('button', 'security-bar-row');
     button.type = 'button';
-    button.title = 'Search the latest events for ' + label;
-    button.setAttribute('aria-label', 'Search the latest events for ' + label + ', ' + item.total + ' events in range');
+    button.title = kind === 'host'
+      ? 'Show only events from ' + label
+      : 'Search the latest events for ' + label;
+    button.setAttribute('aria-label', (kind === 'host' ? 'Show only events from ' : 'Search the latest events for ') +
+      label + ', ' + item.total + ' events in range');
     const name = el('span', 'security-bar-label', label);
     const track = el('span', 'security-bar-track');
     const fillClass = item.critical ? 'critical' : item.warning ? 'warning' : 'info';
@@ -2394,15 +2487,20 @@ function renderEventBreakdown(containerID, items, kind) {
     else if (item.warning) count.append(el('small', '', item.warning + ' warning'));
     button.append(name, track, count);
     button.addEventListener('click', async () => {
+      const table = $('events-table-card');
+      if (kind === 'host' && item.name && item.name !== 'unknown') {
+        applyEventHostFilter([item.name], 'include');
+        if (table) table.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
       const search = $('event-search');
       const severity = $('event-severity-filter');
       const source = $('event-source-filter');
-      if (search) search.value = kind === 'host' ? label : item.name;
+      if (search) search.value = item.name;
       if (severity) severity.value = '';
       if (source) source.value = '';
       state.eventSeverity = '';
       renderEventTable();
-      const table = $('events-table-card');
       if (table) table.scrollIntoView({ behavior: 'smooth', block: 'start' });
       try {
         await loadEvents();
@@ -2424,6 +2522,9 @@ async function resetEventFilters() {
   if (search) search.value = '';
   if (unack) unack.checked = false;
   state.eventSeverity = '';
+  state.eventHostIDs = [];
+  state.eventHostMode = 'include';
+  renderEventHostFilter();
   renderEventTable();
   try {
     await loadEvents();
@@ -2433,10 +2534,16 @@ async function resetEventFilters() {
 }
 
 function eventsQuery(limit = 200) {
-  let query = '/api/v1/events?limit=' + limit + '&window=' + encodeURIComponent(state.eventWindow || 'all');
-  if (state.eventSeverity) query += '&severity=' + encodeURIComponent(state.eventSeverity);
-  if (state.eventIncludeSuppressed) query += '&include_suppressed=1';
-  return query;
+  const params = new URLSearchParams();
+  params.set('limit', String(limit));
+  params.set('window', state.eventWindow || 'all');
+  if (state.eventSeverity) params.set('severity', state.eventSeverity);
+  if (state.eventIncludeSuppressed) params.set('include_suppressed', '1');
+  if (state.eventHostIDs.length) {
+    params.set('host_mode', state.eventHostMode === 'exclude' ? 'exclude' : 'include');
+    for (const hostID of state.eventHostIDs) params.append('host_id', hostID);
+  }
+  return '/api/v1/events?' + params.toString();
 }
 
 async function loadEvents() {
@@ -2448,6 +2555,173 @@ async function loadEvents() {
   renderEventTable();
 }
 
+function eventHostName(hostID) {
+  const host = (state.hosts || []).find((entry) => entry.id === hostID);
+  return host ? host.name : (hostID ? hostID.slice(0, 8) : 'unknown host');
+}
+
+function eventHostFilterActive() {
+  return Array.isArray(state.eventHostIDs) && state.eventHostIDs.length > 0;
+}
+
+function renderEventHostFilter() {
+  const button = $('event-host-filter');
+  const summary = $('event-host-filter-summary');
+  if (!button) return;
+  const ids = state.eventHostIDs || [];
+  const mode = state.eventHostMode === 'exclude' ? 'exclude' : 'include';
+  if (!ids.length) {
+    button.textContent = 'All hosts';
+    button.title = 'Choose hosts to include or exclude from the event view';
+    if (summary) {
+      summary.classList.add('hidden');
+      summary.replaceChildren();
+    }
+    return;
+  }
+  button.textContent = (mode === 'exclude' ? 'Excluding ' : 'Only ') + ids.length +
+    (ids.length === 1 ? ' host' : ' hosts');
+  button.title = (mode === 'exclude' ? 'Excluding ' : 'Showing only ') + ids.length +
+    ' host(s). Click to change the host filter.';
+  if (!summary) return;
+  summary.classList.remove('hidden');
+  summary.replaceChildren();
+  summary.append(el('span', 'filter-mode-label', mode === 'exclude' ? 'Excluding' : 'Only'));
+  for (const hostID of ids) {
+    const chip = el('span', 'assignment-chip');
+    chip.append(el('span', '', eventHostName(hostID)));
+    const remove = el('button', 'chip-remove', '×');
+    remove.type = 'button';
+    remove.title = 'Remove this host from the filter';
+    remove.addEventListener('click', () => {
+      const remaining = ids.filter((id) => id !== hostID);
+      if (!remaining.length) clearEventHostFilter();
+      else applyEventHostFilter(remaining, mode);
+    });
+    chip.append(remove);
+    summary.append(chip);
+  }
+  const clear = el('button', 'link-button', 'Clear host filter');
+  clear.type = 'button';
+  clear.addEventListener('click', clearEventHostFilter);
+  summary.append(clear);
+}
+
+function applyEventHostFilter(hostIDs, mode = 'include') {
+  const ids = [...new Set((hostIDs || []).filter(Boolean))];
+  state.eventHostIDs = ids;
+  state.eventHostMode = mode === 'exclude' ? 'exclude' : 'include';
+  renderEventHostFilter();
+  renderEventTable();
+  loadEvents().catch((error) => toast(error.message, 'error'));
+}
+
+function clearEventHostFilter() {
+  state.eventHostIDs = [];
+  state.eventHostMode = 'include';
+  renderEventHostFilter();
+  renderEventTable();
+  loadEvents().catch((error) => toast(error.message, 'error'));
+}
+
+// toggleEventHostFilter is used by clicking a host in the event table. A normal
+// click includes that host; Shift-click excludes it.
+function toggleEventHostFilter(hostID, mode = 'include') {
+  if (!hostID) return;
+  const nextMode = mode === 'exclude' ? 'exclude' : 'include';
+  const sameMode = state.eventHostMode === nextMode;
+  const ids = new Set(sameMode ? state.eventHostIDs : []);
+  if (sameMode && ids.has(hostID)) ids.delete(hostID);
+  else ids.add(hostID);
+  if (!ids.size) {
+    clearEventHostFilter();
+    return;
+  }
+  applyEventHostFilter([...ids], nextMode);
+}
+
+function showEventHostFilterModal() {
+  const body = el('div', 'modal-body');
+  body.append(el('p', 'muted', 'Include only the checked hosts, or exclude them from the event list and dashboard counts. Filters are applied server-side, so they work beyond the latest 200 events.'));
+  const controls = el('div', 'form-row');
+  const mode = selectField(controls, 'Mode', 'event_host_mode', [
+    ['include', 'Include only selected hosts'],
+    ['exclude', 'Exclude selected hosts'],
+  ]);
+  mode.value = state.eventHostMode;
+  const search = inputField(controls, 'Find host', 'event_host_search', 'name or address');
+  body.append(controls);
+  const quick = el('div', 'preview-actions');
+  const selectAll = el('button', 'link-button', 'Select all');
+  selectAll.type = 'button';
+  const selectNone = el('button', 'link-button', 'Clear selection');
+  selectNone.type = 'button';
+  quick.append(selectAll, selectNone);
+  body.append(quick);
+  const list = el('div', 'event-host-list');
+  body.append(list);
+  const selected = new Set(state.eventHostIDs);
+  const counts = new Map((eventSummaryData().hosts || []).map((item) => [item.name, Number(item.total) || 0]));
+  const renderList = () => {
+    const query = search.value.trim().toLowerCase();
+    list.replaceChildren();
+    const hosts = (state.hosts || []).slice().sort((left, right) =>
+      String(left.name || '').localeCompare(String(right.name || ''), undefined, { numeric: true, sensitivity: 'base' }));
+    let shown = 0;
+    for (const host of hosts) {
+      if (query && ![host.name, host.address].filter(Boolean).join(' ').toLowerCase().includes(query)) continue;
+      shown += 1;
+      const row = el('label', 'event-host-row');
+      const checkbox = el('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = selected.has(host.id);
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked) selected.add(host.id);
+        else selected.delete(host.id);
+      });
+      const name = el('span', '', host.name || host.id);
+      name.title = host.address || '';
+      const count = counts.get(host.id);
+      row.append(checkbox, name, el('span', 'muted', count ? count + ' events' : ''));
+      list.append(row);
+    }
+    if (!shown) list.append(el('div', 'event-host-empty', 'No hosts match that search.'));
+  };
+  search.addEventListener('input', renderList);
+  selectAll.addEventListener('click', () => {
+    for (const host of state.hosts || []) selected.add(host.id);
+    renderList();
+  });
+  selectNone.addEventListener('click', () => {
+    selected.clear();
+    renderList();
+  });
+  renderList();
+  const actions = el('div', 'modal-actions');
+  const clear = el('button', 'btn', 'All hosts');
+  clear.type = 'button';
+  const cancel = el('button', 'btn', 'Cancel');
+  cancel.type = 'button';
+  const apply = el('button', 'btn primary', 'Apply host filter');
+  apply.type = 'button';
+  actions.append(clear, cancel, apply);
+  body.append(actions);
+  const close = openModal('Filter events by host', body);
+  clear.addEventListener('click', () => {
+    close();
+    clearEventHostFilter();
+  });
+  cancel.addEventListener('click', close);
+  apply.addEventListener('click', () => {
+    close();
+    if (!selected.size) {
+      clearEventHostFilter();
+      return;
+    }
+    applyEventHostFilter([...selected], mode.value);
+  });
+}
+
 function renderEventTable() {
   const eventBody = $('event-body');
   if (!eventBody) return;
@@ -2455,6 +2729,7 @@ function renderEventTable() {
   const summary = eventSummaryData();
   renderSecurityCards();
   renderEventBreakdowns();
+  renderEventHostFilter();
   const sourceSelect = $('event-source-filter');
   const searchInput = $('event-search');
   const severitySelect = $('event-severity-filter');
@@ -2515,7 +2790,20 @@ function renderEventTable() {
     const time = el('span', 'nowrap', relativeTime(record.occurred_at));
     time.title = record.occurred_at ? new Date(record.occurred_at).toLocaleString() : '';
     timeTd.append(time);
-    const hostTd = el('td', '', host ? host.name : (record.host_id ? record.host_id.slice(0, 8) : '—'));
+    const hostTd = el('td');
+    if (record.host_id) {
+      const hostLink = el('button', 'event-host-link', hostName);
+      hostLink.type = 'button';
+      hostLink.title = 'Show only this host. Shift-click to exclude it.';
+      hostLink.addEventListener('click', (event) => {
+        event.stopPropagation();
+        toggleEventHostFilter(record.host_id, event.shiftKey ? 'exclude' : 'include');
+      });
+      hostLink.addEventListener('keydown', (event) => event.stopPropagation());
+      hostTd.append(hostLink);
+    } else {
+      hostTd.textContent = '—';
+    }
     const sourceTd = el('td', '', record.source || '—');
     sourceTd.title = record.source || '';
     const categoryTd = el('td', '', record.category || '—');
@@ -2569,7 +2857,7 @@ function renderEventTable() {
   }
   const summaryNode = $('events-summary');
   if (summaryNode) {
-    const filtersActive = Boolean(severityFilter || sourceFilter || query || unackOnly);
+    const filtersActive = Boolean(severityFilter || sourceFilter || query || unackOnly || eventHostFilterActive());
     const suppressed = Number(summary.suppressed) || 0;
     let text = filtersActive
       ? filtered.length + ' shown · ' + summary.total + ' in ' + eventWindowLabel()
@@ -8581,6 +8869,7 @@ function bind() {
     renderEventTable();
     loadEvents().catch((error) => toast(error.message, 'error'));
   });
+  $('event-host-filter').addEventListener('click', showEventHostFilterModal);
   $('event-unacknowledged-only').addEventListener('change', renderEventTable);
   $('event-include-suppressed').addEventListener('change', (event) => {
     state.eventIncludeSuppressed = event.target.checked;
@@ -8615,29 +8904,18 @@ function bind() {
   $('top-add-host').addEventListener('click', () => showAddHostModal());
   $('empty-add').addEventListener('click', () => showAddHostModal());
   $('import-button').addEventListener('click', showImportModal);
-  $('table-import').addEventListener('click', showImportModal);
   $('hosts-import').addEventListener('click', showImportModal);
-  $('table-cmdb').addEventListener('click', showCMDBImportModal);
   $('hosts-cmdb').addEventListener('click', showCMDBImportModal);
-  $('table-ssh-config').addEventListener('click', showSSHConfigModal);
   $('hosts-ssh-config').addEventListener('click', showSSHConfigModal);
-  $('table-update-helpers').addEventListener('click', () => fleetUpdateHelpers());
   $('fleet-update-helpers').addEventListener('click', () => fleetUpdateHelpers());
-  $('table-update-selected').addEventListener('click', () => fleetUpdateHelpers(selectedHosts()));
   $('fleet-update-selected').addEventListener('click', () => fleetUpdateHelpers(selectedHosts()));
-  $('table-facts-selected').addEventListener('click', () => fleetCollectFacts(selectedHosts()));
   $('fleet-facts-selected').addEventListener('click', () => fleetCollectFacts(selectedHosts()));
-  $('table-runbook-selected').addEventListener('click', () => showRunbookModal(selectedHosts()));
   $('fleet-runbook-selected').addEventListener('click', () => showRunbookModal(selectedHosts()));
-  $('table-patch-selected').addEventListener('click', () => showFleetPatchModal(selectedHosts()));
   $('fleet-patch-selected').addEventListener('click', () => showFleetPatchModal(selectedHosts()));
-  $('table-cleanup-selected').addEventListener('click', () => showFleetCleanupModal(selectedHosts()));
   $('fleet-cleanup-selected').addEventListener('click', () => showFleetCleanupModal(selectedHosts()));
-  $('table-reboot-selected').addEventListener('click', () => showFleetRebootModal(selectedHosts()));
   $('fleet-reboot-selected').addEventListener('click', () => showFleetRebootModal(selectedHosts()));
-  for (const id of ['hosts-select-all', 'hosts-select-all-full']) {
-    $(id).addEventListener('change', (event) => setAllHostSelection(event.target.checked));
-  }
+  $('dashboard-manage-hosts').addEventListener('click', () => setView('hosts'));
+  $('hosts-select-all-full').addEventListener('change', (event) => setAllHostSelection(event.target.checked));
   $('open-settings').addEventListener('click', showSettingsModal);
   $('monitor-add').addEventListener('click', () => showMonitorModal());
   $('monitor-add-web').addEventListener('click', () => showMonitorModal(null, {

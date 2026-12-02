@@ -103,6 +103,11 @@ Invalid values fall back to `dark`. The server serves the pre-paint resolver at
 Monitoring checks use collected host snapshots and read-only network probes.
 Alert history is recorded even when email delivery is disabled or fails.
 
+The **Overview** is a read-only fleet and security summary: managed and
+unreachable hosts, open monitor alarms, open security events, fleet attention,
+and the audit chain. Host management actions such as patching, cleanup, reboot,
+helper setup, imports, and SSH configuration remain on the **Hosts** page.
+
 ### Live patch preview and activity dock
 
 The manual patch flow resolves the package transaction before it changes
@@ -1978,6 +1983,11 @@ read-only `auth_type=network` hosts. They have no SSH actions:
   failures. The dashboard shows Critical, Warning, and Info totals for the
   selected range (last 24 hours, last 7 days, or all retained), plus the top
   categories and hosts. Click a severity card to filter the event table.
+  Filter by host by clicking a host name in the event table (normal click shows
+  only that host; Shift-click excludes it), clicking a host in the **Hosts**
+  breakdown, or using the **Hosts** filter button to include or exclude several
+  hosts. The host filter is applied server-side as well as to the dashboard
+  counts, so it works beyond the latest 200 events. **Reset filters** clears it.
   Security/service events and alert history can be cleared with a typed `CLEAR`
   confirmation. The audit log is append-only and is not cleared; each clear
   action records an audit entry.
