@@ -258,20 +258,22 @@ func dial(ctx context.Context, target Target, callback ssh.HostKeyCallback) (*co
 		}
 		return &connection{client: client}, nil
 	}
-	jumpClient, err := dialDirect(ctx, jumpTarget(*target.ProxyJump), jumpHostKeyCallback(target.ProxyJump.HostKey, nil))
+	jump := jumpTarget(*target.ProxyJump)
+	jumpAddress := targetAddress(jump)
+	jumpClient, err := dialDirect(ctx, jump, jumpHostKeyCallback(target.ProxyJump.HostKey, nil))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("jump host %s: %w", jumpAddress, err)
 	}
 	proxyConn, err := jumpClient.Dial("tcp", targetAddress(target))
 	if err != nil {
 		_ = jumpClient.Close()
-		return nil, fmt.Errorf("connect to %s through jump host: %w", targetAddress(target), err)
+		return nil, fmt.Errorf("connect to %s through jump host %s: %w", targetAddress(target), jumpAddress, err)
 	}
 	client, err := handshake(proxyConn, target, callback)
 	if err != nil {
 		_ = proxyConn.Close()
 		_ = jumpClient.Close()
-		return nil, err
+		return nil, fmt.Errorf("target %s through jump host %s: %w", targetAddress(target), jumpAddress, err)
 	}
 	return &connection{client: client, jump: jumpClient}, nil
 }
@@ -289,7 +291,7 @@ func ProbeJump(ctx context.Context, jump JumpTarget) (HostKey, error) {
 	if err == nil {
 		return HostKey{}, errors.New("jump host did not present a key")
 	}
-	return HostKey{}, err
+	return HostKey{}, fmt.Errorf("jump host %s: %w", targetAddress(jumpTarget(jump)), err)
 }
 
 // Probe obtains the host key without trusting it. It is used by the trust flow.
