@@ -1534,6 +1534,10 @@ and sessions.
 - System snapshot: CPU, memory, swap, disks, network, DNS, default route,
   kernel, uptime, systemd failed/running services, listening ports, Docker
   versions, and container counts.
+- The host **Overview** includes a **Time sync** card with synchronized state,
+  source, offset, stratum, last sync, and the facts collection time. Use it to
+  compare an NTP monitor alert with `timedatectl timesync-status` or
+  `chronyc tracking`; `timedatectl status` alone does not show the offset.
 - systemd service list in the host **System** tab with a one-click **Monitor**
   action for each failed or running unit.
 - Metric history for CPU, memory, disk, and load with canvas charts.

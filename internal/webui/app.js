@@ -4362,6 +4362,15 @@ function relativeTime(value) {
   return Math.floor(seconds / 86400) + 'd ago';
 }
 
+function formatClockOffset(seconds) {
+  const value = Number(seconds);
+  if (!Number.isFinite(value)) return '—';
+  const magnitude = Math.abs(value);
+  if (magnitude < 0.001) return (value * 1e6).toFixed(0) + ' µs';
+  if (magnitude < 1) return (value * 1000).toFixed(2) + ' ms';
+  return value.toFixed(3) + ' s';
+}
+
 function formatUptime(seconds) {
   if (!seconds) return '—';
   const days = Math.floor(seconds / 86400);
@@ -5930,6 +5939,14 @@ function renderOverviewPanel(panel, data, host) {
       ['Pending updates', facts.pending_updates],
       ['Orphaned packages', facts.cleanup_supported ? facts.orphaned_packages : 'not supported'],
       ['Reboot required', facts.reboot_required ? 'yes' : 'no'],
+      ['Facts collected', facts.collected_at ? new Date(facts.collected_at).toLocaleString() : ''],
+    ]),
+    detailCard('Time sync', [
+      ['Synchronized', facts.time_sync_source ? (facts.time_sync_ok ? 'yes' : 'no') : 'not reported'],
+      ['Source', facts.time_sync_source],
+      ['Offset', facts.time_sync_offset_known ? formatClockOffset(facts.time_sync_offset_seconds) : 'not reported'],
+      ['Stratum', facts.time_sync_stratum],
+      ['Last sync', facts.time_sync_last_sync ? new Date(facts.time_sync_last_sync).toLocaleString() : ''],
       ['Facts collected', facts.collected_at ? new Date(facts.collected_at).toLocaleString() : ''],
     ]),
     detailCard('Trust', [

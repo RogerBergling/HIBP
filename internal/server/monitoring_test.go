@@ -1634,7 +1634,7 @@ func TestNTPMonitor(t *testing.T) {
 		t.Fatalf("expected warning offset, got %+v", result)
 	}
 	result = app.evaluateNTP(monitor, save(true, 6))
-	if result.status != "critical" {
+	if result.status != "critical" || !strings.Contains(result.message, "clock synchronized, but offset") {
 		t.Fatalf("expected critical offset, got %+v", result)
 	}
 	result = app.evaluateNTP(monitor, save(false, 0))

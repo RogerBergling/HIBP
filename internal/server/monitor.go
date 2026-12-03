@@ -367,17 +367,17 @@ func (s *Server) evaluateNTP(monitor store.Monitor, host store.Host) monitorResu
 		return monitorResult{status: "unknown", message: "NTP status is not available"}
 	}
 	if !facts.TimeSyncOK {
-		return monitorResult{status: "critical", message: "clock is not synchronized"}
+		return monitorResult{status: "critical", message: "clock is not synchronized; timedatectl reports NTP inactive or unsynchronized"}
 	}
 	if !facts.TimeSyncOffsetKnown {
 		return monitorResult{status: "ok", message: "clock synchronized; offset not reported"}
 	}
 	offset := math.Abs(facts.TimeSyncOffset)
 	if monitor.Critical > 0 && offset >= monitor.Critical {
-		return monitorResult{status: "critical", message: fmt.Sprintf("clock offset %.3fs (critical %.3fs)", offset, monitor.Critical)}
+		return monitorResult{status: "critical", message: fmt.Sprintf("clock synchronized, but offset %.3fs is at/above critical %.3fs", offset, monitor.Critical)}
 	}
 	if monitor.Warning > 0 && offset >= monitor.Warning {
-		return monitorResult{status: "warning", message: fmt.Sprintf("clock offset %.3fs (warning %.3fs)", offset, monitor.Warning)}
+		return monitorResult{status: "warning", message: fmt.Sprintf("clock synchronized, but offset %.3fs is at/above warning %.3fs", offset, monitor.Warning)}
 	}
 	return monitorResult{status: "ok", message: fmt.Sprintf("clock synchronized; offset %.3fs", offset)}
 }
