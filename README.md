@@ -1,3 +1,5 @@
+> **Live demos and hosted apps:** <https://blog.bergling.net/apps/>
+
 # HIBP - Have I Been Patched
 
 **Project facts (2026-11-25):** version **0.12.0** · Go 1.27.4 with CGO/SQLCipher + browser UI · `go test`, `go test -race`, `go vet` · MIT licensed.
