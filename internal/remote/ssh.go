@@ -210,7 +210,7 @@ func dialDirect(ctx context.Context, target Target, callback ssh.HostKeyCallback
 			return nil, fmt.Errorf("SSH handshake with %s failed: %w", address, err)
 		}
 	}
-	return nil, fmt.Errorf("SSH handshake with %s failed after 3 attempts: %w (check the SSH port, sshd status, MaxStartups/fail2ban, and server algorithms)", address, lastErr)
+	return nil, fmt.Errorf("SSH handshake with %s failed after 3 attempts: %w (the host may be rebooting; otherwise check the SSH port, sshd status, MaxStartups/fail2ban, and server algorithms)", address, lastErr)
 }
 
 type connection struct {
