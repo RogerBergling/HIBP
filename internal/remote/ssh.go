@@ -168,18 +168,49 @@ func handshake(conn net.Conn, target Target, callback ssh.HostKeyCallback) (*ssh
 	return ssh.NewClient(clientConn, chans, reqs), nil
 }
 
+func transientSSHHandshakeError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var keyErr *KeyError
+	if errors.As(err, &keyErr) {
+		return false
+	}
+	text := strings.ToLower(err.Error())
+	return strings.Contains(text, "handshake failed: eof") ||
+		strings.Contains(text, "connection reset by peer") ||
+		strings.Contains(text, "i/o timeout") ||
+		strings.Contains(text, "connection timed out")
+}
+
 func dialDirect(ctx context.Context, target Target, callback ssh.HostKeyCallback) (*ssh.Client, error) {
 	address := targetAddress(target)
-	conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", address)
-	if err != nil {
-		return nil, fmt.Errorf("connect to %s: %w", address, err)
-	}
-	client, err := handshake(conn, target, callback)
-	if err != nil {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(time.Duration(attempt) * 400 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
+		}
+		conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", address)
+		if err != nil {
+			return nil, fmt.Errorf("connect to %s: %w", address, err)
+		}
+		client, err := handshake(conn, target, callback)
+		if err == nil {
+			return client, nil
+		}
 		_ = conn.Close()
-		return nil, err
+		lastErr = err
+		if !transientSSHHandshakeError(err) {
+			return nil, fmt.Errorf("SSH handshake with %s failed: %w", address, err)
+		}
 	}
-	return client, nil
+	return nil, fmt.Errorf("SSH handshake with %s failed after 3 attempts: %w (check the SSH port, sshd status, MaxStartups/fail2ban, and server algorithms)", address, lastErr)
 }
 
 type connection struct {

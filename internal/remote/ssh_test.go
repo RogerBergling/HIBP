@@ -50,6 +50,25 @@ func TestHostKeyCallbackUnknownAndChanged(t *testing.T) {
 	}
 }
 
+func TestTransientSSHHandshakeError(t *testing.T) {
+	tests := []struct {
+		err       error
+		transient bool
+	}{
+		{errors.New("ssh: handshake failed: EOF"), true},
+		{errors.New("read tcp 10.0.0.1:22: i/o timeout"), true},
+		{errors.New("read tcp 10.0.0.1:22: connection reset by peer"), true},
+		{errors.New("ssh: handshake failed: ssh: unable to authenticate"), false},
+		{errors.New("connect to 10.0.0.1:22: connection refused"), false},
+		{&KeyError{Kind: "unknown"}, false},
+	}
+	for _, test := range tests {
+		if got := transientSSHHandshakeError(test.err); got != test.transient {
+			t.Fatalf("%v: got transient=%v, want %v", test.err, got, test.transient)
+		}
+	}
+}
+
 func TestLoadSignerPermissions(t *testing.T) {
 	dir := t.TempDir()
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
