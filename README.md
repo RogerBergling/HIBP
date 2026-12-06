@@ -1781,6 +1781,14 @@ service** in the Monitoring view to open a preconfigured HTTP monitor. Add a
 separate `ssl` monitor for the same host (`apps.bergling.net:443`) if you also
 want certificate-expiry alerts.
 
+Use **Import web links** to create many HTTP monitors at once. Paste one URL per
+line or load a `.txt`, `.csv`, or `.json` file. Bare hostnames default to
+`https://`; each line may also be `Name,URL`, and lines beginning with `#` are
+ignored. Credentials are rejected, fragments are removed, duplicate HTTP targets
+are skipped, and a **Preview** shows what will be created before import. New
+monitors use the selected interval and latency thresholds, defaulting to 60
+seconds, 400 ms warning, and 500 ms critical.
+
 Public probes are complementary to host-attached Docker checks. A
 `docker.project` or `docker.container` monitor on the Docker host reports
 internal container state, while the standalone HTTP probe reports what users

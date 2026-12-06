@@ -3860,6 +3860,169 @@ function showMonitorModal(monitor = null, preset = null) {
   });
 }
 
+async function showWebMonitorImportModal() {
+  const body = el('div', 'modal-body');
+  body.append(el('p', 'muted', 'Import HTTP/HTTPS endpoints as standalone web-service monitors. Each URL gets an availability and latency monitor; existing HTTP targets are skipped.'));
+  const options = el('div', 'form-row three');
+  const interval = inputField(options, 'Interval (seconds)', 'import_interval', '60', 'number');
+  const warning = inputField(options, 'Warning latency (ms)', 'import_warning', '400', 'number');
+  const critical = inputField(options, 'Critical latency (ms)', 'import_critical', '500', 'number');
+  interval.value = '60';
+  warning.value = '400';
+  critical.value = '500';
+  body.append(options);
+  const fileWrap = el('label', 'field', 'Import file (optional)');
+  const file = el('input');
+  file.type = 'file';
+  file.accept = '.txt,.csv,.json,text/plain,text/csv,application/json';
+  fileWrap.append(file);
+  body.append(fileWrap);
+  const textarea = el('textarea');
+  textarea.rows = 8;
+  textarea.spellcheck = false;
+  textarea.placeholder = 'https://example.com\nhttps://app.example.com/health\nStatus page,https://status.example.com\n# comments are ignored';
+  body.append(textarea);
+  body.append(el('p', 'field-note', 'One URL per line. A line may be URL or Name,URL. Bare hostnames default to HTTPS. Fragments are removed and duplicate HTTP targets are skipped. JSON files may contain a list of URLs or objects with url/name fields.'));
+  const preview = el('div', 'import-preview hidden');
+  body.append(preview);
+  const actions = el('div', 'modal-actions');
+  const cancel = el('button', 'btn', 'Cancel');
+  cancel.type = 'button';
+  const previewButton = el('button', 'btn', 'Preview');
+  previewButton.type = 'button';
+  const importButton = el('button', 'btn primary', 'Import monitors');
+  importButton.type = 'button';
+  actions.append(cancel, previewButton, importButton);
+  body.append(actions);
+  const close = openModal('Import web service monitors', body, null, 'wide');
+  cancel.addEventListener('click', close);
+  const resetPreview = () => {
+    preview.classList.add('hidden');
+    importButton.textContent = 'Import monitors';
+    importButton.disabled = false;
+  };
+  textarea.addEventListener('input', resetPreview);
+  for (const field of [interval, warning, critical]) field.addEventListener('input', resetPreview);
+
+  const payload = (dryRun) => ({
+    data: textarea.value,
+    interval_seconds: Number(interval.value || 60),
+    warning_ms: Number(warning.value || 0),
+    critical_ms: Number(critical.value || 0),
+    dry_run: dryRun,
+  });
+
+  const renderResult = (result) => {
+    preview.replaceChildren();
+    const summary = el('p', 'muted',
+      (result.dry_run ? 'Preview' : 'Import result') + ' · ' +
+      (result.created || 0) + ' ' + (result.dry_run ? 'to create' : 'created') + ' · ' +
+      (result.skipped || 0) + ' skipped · ' + (result.errors || 0) + ' invalid');
+    preview.append(summary);
+    if (!(result.items || []).length) {
+      preview.append(el('p', 'muted', 'No URLs were found.'));
+      return;
+    }
+    const table = el('table');
+    const head = el('tr');
+    for (const label of ['Action', 'Name', 'URL', 'Error']) head.append(el('th', '', label));
+    table.append(head);
+    for (const item of result.items) {
+      const row = el('tr');
+      const action = item.action === 'create' || item.action === 'created' ? 'green'
+        : item.action === 'invalid' ? 'red' : 'amber';
+      const actionTd = el('td');
+      actionTd.append(el('span', 'badge ' + action, item.action || 'unknown'));
+      row.append(
+        actionTd,
+        el('td', '', item.name || '—'),
+        el('td', 'alert-detail', item.url || '—'),
+        el('td', 'alert-detail', item.error || ''),
+      );
+      table.append(row);
+    }
+    preview.append(table);
+  };
+
+  const runPreview = async () => {
+    if (!textarea.value.trim()) {
+      toast('Paste at least one URL or choose a file', 'error');
+      return;
+    }
+    previewButton.disabled = true;
+    importButton.disabled = true;
+    try {
+      const result = await api('/api/v1/monitors/import', {
+        method: 'POST',
+        body: JSON.stringify(payload(true)),
+      });
+      renderResult(result);
+      preview.classList.remove('hidden');
+      importButton.disabled = (result.created || 0) === 0;
+      importButton.textContent = 'Create ' + (result.created || 0) + ' monitor' + (result.created === 1 ? '' : 's');
+    } catch (error) {
+      importButton.disabled = false;
+      toast(error.message, 'error');
+    } finally {
+      previewButton.disabled = false;
+    }
+  };
+
+  previewButton.addEventListener('click', runPreview);
+  importButton.addEventListener('click', async () => {
+    if (!textarea.value.trim()) {
+      toast('Paste at least one URL or choose a file', 'error');
+      return;
+    }
+    importButton.disabled = true;
+    try {
+      const result = await api('/api/v1/monitors/import', {
+        method: 'POST',
+        body: JSON.stringify(payload(false)),
+      });
+      await loadAll();
+      if (result.errors > 0) {
+        renderResult(result);
+        preview.classList.remove('hidden');
+        importButton.disabled = false;
+        importButton.textContent = 'Import remaining';
+        toast('Created ' + result.created + ', skipped ' + result.skipped + ', ' + result.errors + ' invalid', 'error');
+        return;
+      }
+      close();
+      toast('Imported ' + result.created + ' web monitor' + (result.created === 1 ? '' : 's') +
+        ' · ' + result.skipped + ' skipped', 'ok');
+    } catch (error) {
+      importButton.disabled = false;
+      toast(error.message, 'error');
+    }
+  });
+  file.addEventListener('change', async () => {
+    const selected = file.files && file.files[0];
+    if (!selected) return;
+    const text = await selected.text();
+    if (/\.json$/i.test(selected.name)) {
+      try {
+        const parsed = JSON.parse(text);
+        const values = Array.isArray(parsed) ? parsed : (parsed.urls || parsed.monitors || []);
+        textarea.value = values.map((value) => {
+          if (typeof value === 'string') return value;
+          if (!value || !value.url) return '';
+          return value.name ? value.name + ',' + value.url : value.url;
+        }).filter(Boolean).join('\n');
+      } catch (error) {
+        toast('Could not parse JSON file: ' + error.message, 'error');
+        return;
+      }
+    } else {
+      textarea.value = text;
+    }
+    preview.classList.add('hidden');
+    importButton.textContent = 'Import monitors';
+    importButton.disabled = false;
+  });
+}
+
 async function showSMTPModal() {
   const body = el('div', 'modal-body');
   body.append(el('p', 'muted', 'Alert email uses SMTP with TLS when authentication is configured. The password is stored only in the encrypted database and is never returned by the API.'));
@@ -8945,6 +9108,7 @@ function bind() {
   $('hosts-select-all-full').addEventListener('change', (event) => setAllHostSelection(event.target.checked));
   $('open-settings').addEventListener('click', showSettingsModal);
   $('monitor-add').addEventListener('click', () => showMonitorModal());
+  $('monitor-import-web').addEventListener('click', () => showWebMonitorImportModal());
   $('monitor-add-web').addEventListener('click', () => showMonitorModal(null, {
     type: 'http',
     interval_seconds: 60,

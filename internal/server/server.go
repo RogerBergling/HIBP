@@ -322,6 +322,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/notifications/smtp/test", s.auth(s.handleTestSMTP))
 	s.mux.HandleFunc("GET /api/v1/monitors", s.auth(s.handleListMonitors))
 	s.mux.HandleFunc("POST /api/v1/monitors", s.auth(s.handleCreateMonitor))
+	s.mux.HandleFunc("POST /api/v1/monitors/import", s.auth(s.handleImportWebMonitors))
 	s.mux.HandleFunc("PUT /api/v1/monitors/{id}", s.auth(s.handleUpdateMonitor))
 	s.mux.HandleFunc("DELETE /api/v1/monitors/{id}", s.auth(s.handleDeleteMonitor))
 	s.mux.HandleFunc("POST /api/v1/monitors/{id}/check", s.auth(s.handleCheckMonitor))
