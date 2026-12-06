@@ -468,10 +468,10 @@ func TestEvaluateHTTP(t *testing.T) {
 	}
 
 	loopServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/demo", http.StatusFound)
+		http.Redirect(w, r, "/redirect-loop", http.StatusFound)
 	}))
 	defer loopServer.Close()
-	result = evaluateHTTP(t.Context(), store.Monitor{Type: "http", Target: loopServer.URL + "/demo"})
+	result = evaluateHTTP(t.Context(), store.Monitor{Type: "http", Target: loopServer.URL + "/redirect-loop"})
 	if result.status != "critical" || !strings.Contains(result.message, "redirect") {
 		t.Fatalf("expected redirect-loop critical, got %+v", result)
 	}
