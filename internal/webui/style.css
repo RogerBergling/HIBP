@@ -285,6 +285,10 @@ code { background: rgba(139, 160, 189, .10); padding: 1px 4px; border-radius: 4p
 .event-host-filter-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .event-host-filter-summary.hidden { display: none; }
 .event-host-filter-summary .filter-mode-label { color: var(--muted); font-size: 10px; font-weight: 650; text-transform: uppercase; letter-spacing: .05em; }
+.event-selection-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 15px; border-bottom: 1px solid var(--border-soft); background: rgba(45, 212, 191, .045); color: var(--muted); font-size: 10.5px; }
+.event-selection-bar.hidden { display: none; }
+.event-selection-bar .btn { height: 26px; font-size: 10px; }
+.event-selection-bar .link-button { margin-left: auto; }
 .security-search { min-width: 0; }
 .trend-up { color: var(--green); font-weight: 650; }
 .trend-warn { color: var(--amber); font-weight: 650; }

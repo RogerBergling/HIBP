@@ -1323,6 +1323,79 @@ func TestHostListIncludesLastSyslog(t *testing.T) {
 	}
 }
 
+func TestHostEventBulkAckAPI(t *testing.T) {
+	ts, db := testServer(t)
+	host, err := db.CreateHost(store.Host{
+		Name: "jump", Address: "10.0.0.70", Port: 22, Username: "ubuntu",
+		AuthType: "key", KeyPath: "/home/ops/.ssh/id_ed25519",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if err := db.AddHostEvents(host.ID, []store.HostEvent{
+		{EventID: "bulk-api-1", Source: "syslog", Category: "auth_failure", Severity: "critical", Message: "one", OccurredAt: now},
+		{EventID: "bulk-api-2", Source: "syslog", Category: "network_wifi", Severity: "warning", Message: "two", OccurredAt: now},
+		{EventID: "bulk-api-3", Source: "syslog", Category: "syslog", Severity: "info", Message: "three", OccurredAt: now},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := db.ListHostEvents(10)
+	if err != nil || len(events) != 3 {
+		t.Fatalf("events: %+v %v", events, err)
+	}
+	ids := []int64{events[0].ID, events[1].ID}
+	body, _ := json.Marshal(map[string]any{"ids": ids, "note": "bulk reviewed"})
+	resp := request(t, http.MethodPost, ts.URL+"/api/v1/events/ack", "test-token", string(body))
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		t.Fatalf("bulk ack failed: %d %s", resp.StatusCode, raw)
+	}
+	var ackResult struct {
+		Acknowledged int64 `json:"acknowledged"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&ackResult); err != nil {
+		_ = resp.Body.Close()
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if ackResult.Acknowledged != 2 {
+		t.Fatalf("expected 2 acknowledged, got %+v", ackResult)
+	}
+	summary, err := db.SummarizeHostEvents("")
+	if err != nil || summary.Acknowledged != 2 {
+		t.Fatalf("unexpected summary: %+v %v", summary, err)
+	}
+	body, _ = json.Marshal(map[string]any{"ids": []int64{events[0].ID}})
+	resp = request(t, http.MethodPost, ts.URL+"/api/v1/events/unack", "test-token", string(body))
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		t.Fatalf("bulk unack failed: %d", resp.StatusCode)
+	}
+	var unackResult struct {
+		Cleared int64 `json:"cleared"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&unackResult); err != nil {
+		_ = resp.Body.Close()
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if unackResult.Cleared != 1 {
+		t.Fatalf("expected 1 cleared, got %+v", unackResult)
+	}
+	summary, err = db.SummarizeHostEvents("")
+	if err != nil || summary.Acknowledged != 1 {
+		t.Fatalf("unexpected summary after unack: %+v %v", summary, err)
+	}
+	resp = request(t, http.MethodPost, ts.URL+"/api/v1/events/ack", "test-token", `{"ids":[]}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		_ = resp.Body.Close()
+		t.Fatalf("expected 400 for empty selection, got %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+}
+
 func TestEventsHostFilterAPI(t *testing.T) {
 	ts, db := testServer(t)
 	udm, err := db.CreateHost(store.Host{Name: "udm", Address: "192.168.4.1", AuthType: "network"})

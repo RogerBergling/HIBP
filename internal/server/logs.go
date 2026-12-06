@@ -65,6 +65,75 @@ func (s *Server) handleUnacknowledgeHostEvent(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, map[string]any{"cleared": true})
 }
 
+type eventBulkAckRequest struct {
+	IDs  []int64 `json:"ids"`
+	Note string  `json:"note"`
+}
+
+func normalizeEventIDs(ids []int64) []int64 {
+	seen := make(map[int64]bool, len(ids))
+	result := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		result = append(result, id)
+		if len(result) >= 500 {
+			break
+		}
+	}
+	return result
+}
+
+func (s *Server) handleBulkAcknowledgeHostEvents(w http.ResponseWriter, r *http.Request) {
+	var request eventBulkAckRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	ids := normalizeEventIDs(request.IDs)
+	if len(ids) == 0 {
+		writeError(w, http.StatusBadRequest, "select at least one event")
+		return
+	}
+	note := strings.TrimSpace(request.Note)
+	if len(note) > 512 {
+		writeError(w, http.StatusBadRequest, "acknowledgement note must be at most 512 characters")
+		return
+	}
+	count, err := s.store.AcknowledgeHostEvents(ids, s.auditActor(r), note,
+		time.Now().UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_ = s.store.AddAudit(s.auditActor(r), "event-ack-bulk", "events", "bulk",
+		fmt.Sprintf("count=%d note=%q", count, note))
+	writeJSON(w, http.StatusOK, map[string]any{"acknowledged": count})
+}
+
+func (s *Server) handleBulkUnacknowledgeHostEvents(w http.ResponseWriter, r *http.Request) {
+	var request eventBulkAckRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	ids := normalizeEventIDs(request.IDs)
+	if len(ids) == 0 {
+		writeError(w, http.StatusBadRequest, "select at least one event")
+		return
+	}
+	count, err := s.store.UnacknowledgeHostEvents(ids)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_ = s.store.AddAudit(s.auditActor(r), "event-unack-bulk", "events", "bulk",
+		fmt.Sprintf("count=%d", count))
+	writeJSON(w, http.StatusOK, map[string]any{"cleared": count})
+}
+
 func (s *Server) handleClearEvents(w http.ResponseWriter, r *http.Request) {
 	hostID := strings.TrimSpace(r.URL.Query().Get("host_id"))
 	if hostID != "" {

@@ -321,6 +321,60 @@ func TestHostEventAcknowledgement(t *testing.T) {
 	}
 }
 
+func TestHostEventBulkAcknowledgement(t *testing.T) {
+	s := openAuthTestStore(t)
+	host, err := s.CreateHost(Host{
+		Name: "jump", Address: "10.0.0.70", Port: 22, Username: "ubuntu",
+		AuthType: "key", KeyPath: "/home/ops/.ssh/id_ed25519",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if err := s.AddHostEvents(host.ID, []HostEvent{
+		{EventID: "bulk-1", Source: "syslog", Category: "syslog", Severity: "warning", Message: "one", OccurredAt: now},
+		{EventID: "bulk-2", Source: "syslog", Category: "syslog", Severity: "warning", Message: "two", OccurredAt: now},
+		{EventID: "bulk-3", Source: "syslog", Category: "syslog", Severity: "info", Message: "three", OccurredAt: now},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := s.ListHostEvents(10)
+	if err != nil || len(events) != 3 {
+		t.Fatalf("events: %+v %v", events, err)
+	}
+	byID := map[string]int64{}
+	for _, event := range events {
+		byID[event.EventID] = event.ID
+	}
+	ids := []int64{byID["bulk-1"], byID["bulk-2"], byID["bulk-1"], 0}
+	count, err := s.AcknowledgeHostEvents(ids, "roger", "bulk review", now)
+	if err != nil || count != 2 {
+		t.Fatalf("bulk ack: count=%d err=%v", count, err)
+	}
+	events, _ = s.ListHostEvents(10)
+	acknowledged := 0
+	for _, event := range events {
+		if event.AcknowledgedAt == "" {
+			continue
+		}
+		acknowledged++
+		if event.AcknowledgedBy != "roger" || event.AcknowledgementNote != "bulk review" {
+			t.Fatalf("unexpected acknowledgement: %+v", event)
+		}
+	}
+	if acknowledged != 2 {
+		t.Fatalf("expected 2 acknowledged events, got %d: %+v", acknowledged, events)
+	}
+	count, err = s.UnacknowledgeHostEvents([]int64{byID["bulk-1"]})
+	if err != nil || count != 1 {
+		t.Fatalf("bulk unack: count=%d err=%v", count, err)
+	}
+	summary, err := s.SummarizeHostEvents("")
+	if err != nil || summary.Acknowledged != 1 {
+		t.Fatalf("unexpected summary after bulk unack: %+v %v", summary, err)
+	}
+}
+
 func TestClearHostEventsAndAlertEvents(t *testing.T) {
 	s := openAuthTestStore(t)
 	host, err := s.CreateHost(Host{

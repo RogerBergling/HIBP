@@ -195,8 +195,8 @@ cron-based patch schedules are implemented.
   change severity, category, suppression, retention, monitor counts, or
   guardrails. Dashboard severity cards and the sidebar count show unreviewed
   events, while acknowledged events remain retained, listed, and reported
-  separately. Ack/unack actions are audited; events remain until explicitly
-  cleared.
+  separately. Single and bulk ack/unack actions are audited; events remain
+  until explicitly cleared.
 - The syslog receiver is disabled by default. When enabled it binds the
   configured address and accepts events only from source IPs mapped to a
   managed host (the host address plus its configured extra source IPs). Syslog

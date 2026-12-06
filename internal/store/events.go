@@ -463,6 +463,48 @@ func (s *Store) UnacknowledgeHostEvent(id int64) (bool, error) {
 	return rows > 0, nil
 }
 
+func eventIDPlaceholders(ids []int64) (string, []any) {
+	seen := make(map[int64]bool, len(ids))
+	args := make([]any, 0, len(ids))
+	placeholders := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		placeholders = append(placeholders, "?")
+		args = append(args, id)
+	}
+	return strings.Join(placeholders, ","), args
+}
+
+func (s *Store) AcknowledgeHostEvents(ids []int64, actor, note, at string) (int64, error) {
+	placeholders, args := eventIDPlaceholders(ids)
+	if placeholders == "" {
+		return 0, nil
+	}
+	args = append([]any{at, actor, note}, args...)
+	result, err := s.db.Exec(`UPDATE host_events SET acknowledged_at=?, acknowledged_by=?,
+		acknowledgement_note=? WHERE id IN (`+placeholders+`)`, args...)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+func (s *Store) UnacknowledgeHostEvents(ids []int64) (int64, error) {
+	placeholders, args := eventIDPlaceholders(ids)
+	if placeholders == "" {
+		return 0, nil
+	}
+	result, err := s.db.Exec(`UPDATE host_events SET acknowledged_at='', acknowledged_by='',
+		acknowledgement_note='' WHERE id IN (`+placeholders+`)`, args...)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 // ClearHostEvents deletes security/service event history. An empty hostID
 // clears every host. The action is audited by the caller.
 func (s *Store) ClearHostEvents(hostID string) (int64, error) {

@@ -510,16 +510,23 @@
               <span id="events-summary"></span>
             </div>
           </div>
+          <div class="event-selection-bar hidden" id="event-selection-bar">
+            <span id="event-selection-count">0 selected</span>
+            <button class="btn small" id="event-ack-selected" type="button" disabled>Acknowledge selected</button>
+            <button class="btn small" id="event-unack-selected" type="button" disabled>Unacknowledge selected</button>
+            <button class="link-button" id="event-selection-clear" type="button">Clear selection</button>
+          </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th style="width:14%">Time</th>
-                  <th style="width:12%">Host</th>
-                  <th style="width:14%">Source</th>
-                  <th style="width:12%">Category</th>
-                  <th style="width:8%">Severity</th>
-                  <th style="width:12%">User</th>
+                  <th style="width:3%"><input type="checkbox" class="row-select" id="event-select-all" aria-label="Select all visible events" title="Select all visible events"></th>
+                  <th style="width:13%">Time</th>
+                  <th style="width:11%">Host</th>
+                  <th style="width:13%">Source</th>
+                  <th style="width:11%">Category</th>
+                  <th style="width:10%">Severity</th>
+                  <th style="width:11%">User</th>
                   <th style="width:12%">Source IP</th>
                   <th style="width:16%">Message</th>
                 </tr>

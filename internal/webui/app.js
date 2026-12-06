@@ -19,6 +19,8 @@ const state = {
   eventIncludeSuppressed: false,
   eventHostMode: 'include',
   eventHostIDs: [],
+  eventSelected: new Set(),
+  eventVisibleIDs: [],
   eventRequest: 0,
   jobs: [],
   jobDetail: null,
@@ -2732,6 +2734,68 @@ function showEventHostFilterModal() {
   });
 }
 
+function renderEventSelectionUI(visibleEvents) {
+  const visibleIDs = (visibleEvents || []).map((event) => event.id);
+  if (state.eventVisibleIDs.length !== visibleIDs.length ||
+      state.eventVisibleIDs.some((id, index) => id !== visibleIDs[index])) {
+    state.eventVisibleIDs = visibleIDs;
+  }
+  let selected = 0;
+  for (const id of visibleIDs) {
+    if (state.eventSelected.has(id)) selected += 1;
+  }
+  const bar = $('event-selection-bar');
+  const count = $('event-selection-count');
+  const ack = $('event-ack-selected');
+  const unack = $('event-unack-selected');
+  const selectAll = $('event-select-all');
+  if (bar) bar.classList.toggle('hidden', selected === 0);
+  if (count) count.textContent = selected + ' selected';
+  if (ack) ack.disabled = selected === 0;
+  if (unack) unack.disabled = selected === 0;
+  if (selectAll) {
+    selectAll.disabled = visibleIDs.length === 0;
+    selectAll.checked = visibleIDs.length > 0 && selected === visibleIDs.length;
+    selectAll.indeterminate = selected > 0 && selected < visibleIDs.length;
+  }
+}
+
+async function bulkAcknowledgeEvents() {
+  const ids = [...state.eventSelected];
+  if (!ids.length) return;
+  const note = prompt('Acknowledge ' + ids.length + ' selected event' + (ids.length === 1 ? '' : 's') +
+    ' as reviewed.\n\nSeverity and monitor alarms are unchanged.\n\nOptional note:');
+  if (note === null) return;
+  try {
+    const result = await api('/api/v1/events/ack', {
+      method: 'POST',
+      body: JSON.stringify({ ids, note }),
+    });
+    toast('Acknowledged ' + (result.acknowledged || 0) + ' event' + (result.acknowledged === 1 ? '' : 's'), 'ok');
+    state.eventSelected.clear();
+    await loadEvents();
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function bulkUnacknowledgeEvents() {
+  const ids = [...state.eventSelected];
+  if (!ids.length) return;
+  if (!confirm('Clear the acknowledgement for ' + ids.length + ' selected event' + (ids.length === 1 ? '' : 's') + '?')) return;
+  try {
+    const result = await api('/api/v1/events/unack', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    });
+    toast('Cleared ' + (result.cleared || 0) + ' acknowledgement' + (result.cleared === 1 ? '' : 's'), 'ok');
+    state.eventSelected.clear();
+    await loadEvents();
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
 function renderEventTable() {
   const eventBody = $('event-body');
   if (!eventBody) return;
@@ -2773,14 +2837,18 @@ function renderEventTable() {
     ].filter(Boolean).join(' ').toLowerCase();
     return haystack.includes(query);
   });
+  const visibleIDs = new Set(filtered.map((record) => record.id));
+  for (const id of [...state.eventSelected]) {
+    if (!visibleIDs.has(id)) state.eventSelected.delete(id);
+  }
   eventBody.replaceChildren();
   if (!events.length) {
     const suppressed = Number(summary.suppressed) || 0;
-    eventBody.append(emptyTableRow(8, suppressed
+    eventBody.append(emptyTableRow(9, suppressed
       ? 'No visible events. ' + suppressed + ' suppressed event(s) are retained; enable Show suppressed to view them.'
       : 'No events in ' + eventWindowLabel() + '.'));
   } else if (!filtered.length) {
-    eventBody.append(emptyTableRow(8, 'No events match the current filter.'));
+    eventBody.append(emptyTableRow(9, 'No events match the current filter.'));
   }
   for (const record of filtered) {
     const row = el('tr', 'event-row' + (record.suppressed ? ' suppressed-event' : ''));
@@ -2796,6 +2864,21 @@ function renderEventTable() {
         showEventDetails(record);
       }
     });
+    const selectTd = el('td');
+    const checkbox = el('input', 'row-select event-select');
+    checkbox.type = 'checkbox';
+    checkbox.dataset.eventId = String(record.id);
+    checkbox.checked = state.eventSelected.has(record.id);
+    checkbox.title = 'Select event for bulk action';
+    checkbox.setAttribute('aria-label', 'Select event from ' + hostName);
+    checkbox.addEventListener('click', (event) => event.stopPropagation());
+    checkbox.addEventListener('keydown', (event) => event.stopPropagation());
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked) state.eventSelected.add(record.id);
+      else state.eventSelected.delete(record.id);
+      renderEventSelectionUI(filtered);
+    });
+    selectTd.append(checkbox);
     const timeTd = el('td');
     const time = el('span', 'nowrap', relativeTime(record.occurred_at));
     time.title = record.occurred_at ? new Date(record.occurred_at).toLocaleString() : '';
@@ -2844,9 +2927,10 @@ function renderEventTable() {
     const ipTd = el('td', '', record.remote_ip || '—');
     const messageTd = el('td', 'alert-detail', record.message || '');
     messageTd.title = record.message || '';
-    row.append(timeTd, hostTd, sourceTd, categoryTd, severityTd, userTd, ipTd, messageTd);
+    row.append(selectTd, timeTd, hostTd, sourceTd, categoryTd, severityTd, userTd, ipTd, messageTd);
     eventBody.append(row);
   }
+  renderEventSelectionUI(filtered);
   const openCritical = Math.max(0, summary.critical - summary.acknowledged_critical);
   const openWarning = Math.max(0, summary.warning - summary.acknowledged_warning);
   const openInfo = Math.max(0, summary.info - summary.acknowledged_info);
@@ -9060,6 +9144,19 @@ function bind() {
     loadEvents().catch((error) => toast(error.message, 'error'));
   });
   $('event-host-filter').addEventListener('click', showEventHostFilterModal);
+  $('event-select-all').addEventListener('change', (event) => {
+    for (const id of state.eventVisibleIDs || []) {
+      if (event.target.checked) state.eventSelected.add(id);
+      else state.eventSelected.delete(id);
+    }
+    renderEventTable();
+  });
+  $('event-ack-selected').addEventListener('click', bulkAcknowledgeEvents);
+  $('event-unack-selected').addEventListener('click', bulkUnacknowledgeEvents);
+  $('event-selection-clear').addEventListener('click', () => {
+    state.eventSelected.clear();
+    renderEventTable();
+  });
   $('event-unacknowledged-only').addEventListener('change', renderEventTable);
   $('event-include-suppressed').addEventListener('change', (event) => {
     state.eventIncludeSuppressed = event.target.checked;
