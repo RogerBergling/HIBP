@@ -466,6 +466,15 @@ func TestEvaluateHTTP(t *testing.T) {
 	if result.status != "critical" {
 		t.Fatalf("expected critical, got %+v", result)
 	}
+
+	loopServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/demo", http.StatusFound)
+	}))
+	defer loopServer.Close()
+	result = evaluateHTTP(t.Context(), store.Monitor{Type: "http", Target: loopServer.URL + "/demo"})
+	if result.status != "critical" || !strings.Contains(result.message, "redirect") {
+		t.Fatalf("expected redirect-loop critical, got %+v", result)
+	}
 }
 
 func newMonitorTestApp(t *testing.T) (*Server, *store.Store, store.Host) {

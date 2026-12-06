@@ -1834,6 +1834,8 @@ Implemented check types:
 - `snmp.poll` — critical when the latest SNMP poll failed; unknown when no poll
   has succeeded or the poll is stale.
 - `http` — HTTP/HTTPS status (2xx/3xx healthy) and latency thresholds.
+  Redirects are followed up to 10 hops; more than that is reported as a
+  possible redirect loop.
   New monitors default to 400 ms warning and 500 ms critical; set both to 0 to
   disable latency checks. HTTP monitors can opt into skipping TLS certificate
   verification for trusted internal endpoints with self-signed or

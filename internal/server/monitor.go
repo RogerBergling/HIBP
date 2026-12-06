@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -748,8 +747,8 @@ func evaluateHTTP(ctx context.Context, monitor store.Monitor) monitorResult {
 	}
 	request.Header.Set("User-Agent", "HIBP-Monitor/0.3")
 	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 5 {
-			return errors.New("too many redirects")
+		if len(via) >= 10 {
+			return fmt.Errorf("more than 10 redirects (possible redirect loop)")
 		}
 		return nil
 	}}
