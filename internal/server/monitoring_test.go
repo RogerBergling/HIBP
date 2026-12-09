@@ -1291,6 +1291,99 @@ func TestHostEventAckAPI(t *testing.T) {
 	_ = resp.Body.Close()
 }
 
+func TestHostMaintenanceAPI(t *testing.T) {
+	ts, db := testServer(t)
+	host, err := db.CreateHost(store.Host{
+		Name: "web01", Address: "10.0.0.10", Port: 22, Username: "ubuntu",
+		AuthType: "key", KeyPath: "/home/ops/.ssh/id_ed25519",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"host_ids":["` + host.ID + `"],"minutes":60,"reason":"patch window"}`
+	resp := request(t, http.MethodPost, ts.URL+"/api/v1/hosts/maintenance", "test-token", body)
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		t.Fatalf("start maintenance failed: %d %s", resp.StatusCode, raw)
+	}
+	var started struct {
+		Until  string `json:"until"`
+		Reason string `json:"reason"`
+		Count  int    `json:"updated"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&started); err != nil {
+		_ = resp.Body.Close()
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if started.Count != 1 || started.Reason != "patch window" || started.Until == "" {
+		t.Fatalf("unexpected maintenance response: %+v", started)
+	}
+	resp = request(t, http.MethodGet, ts.URL+"/api/v1/hosts", "test-token", "")
+	var listed struct {
+		Maintenance map[string]store.HostMaintenanceInfo `json:"maintenance"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&listed); err != nil {
+		_ = resp.Body.Close()
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if listed.Maintenance[host.ID].Until != started.Until || listed.Maintenance[host.ID].Reason != "patch window" {
+		t.Fatalf("maintenance not present in host list: %+v", listed.Maintenance)
+	}
+	resp = request(t, http.MethodDelete, ts.URL+"/api/v1/hosts/maintenance", "test-token",
+		`{"host_ids":["`+host.ID+`"]}`)
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		t.Fatalf("end maintenance failed: %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+	if _, err := db.GetSetting("host:"+host.ID, "monitor.maintenance_until"); err == nil {
+		t.Fatal("maintenance setting was not cleared")
+	}
+	resp = request(t, http.MethodPost, ts.URL+"/api/v1/hosts/maintenance", "test-token", `{"host_ids":[]}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		_ = resp.Body.Close()
+		t.Fatalf("expected 400 for empty maintenance selection, got %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+}
+
+func TestMonitorMaintenanceSuppressesAlerts(t *testing.T) {
+	app, db, host := newMonitorTestApp(t)
+	monitor, err := db.CreateMonitor(store.Monitor{
+		Name: "CPU", Type: "host.cpu", Warning: 80, Critical: 90,
+		IntervalSeconds: 60, RepeatMinutes: 1, CooldownMinutes: 0, Enabled: true,
+		Assignments: []store.MonitorAssignment{{Scope: "host", Target: host.ID}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	until := now.Add(time.Hour).Format(time.RFC3339Nano)
+	if err := db.SetSetting("host:"+host.ID, "monitor.maintenance_until", until); err != nil {
+		t.Fatal(err)
+	}
+	app.recordMonitorResult(monitor, host.ID, host.Name, monitorResult{status: "critical", message: "95%"}, now)
+	events, err := db.ListAlertEvents(10)
+	if err != nil || len(events) != 0 {
+		t.Fatalf("maintenance should suppress alert history: %+v %v", events, err)
+	}
+	state, err := db.GetMonitorState(monitor.ID, host.ID)
+	if err != nil || state.Status != "critical" {
+		t.Fatalf("maintenance should retain the real monitor state: %+v %v", state, err)
+	}
+	if err := db.DeleteSetting("host:"+host.ID, "monitor.maintenance_until"); err != nil {
+		t.Fatal(err)
+	}
+	app.recordMonitorResult(monitor, host.ID, host.Name, monitorResult{status: "critical", message: "96%"}, now.Add(2*time.Minute))
+	events, err = db.ListAlertEvents(10)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("alerting did not resume after maintenance: %+v %v", events, err)
+	}
+}
+
 func TestHostListIncludesLastSyslog(t *testing.T) {
 	ts, db := testServer(t)
 	host, err := db.CreateHost(store.Host{Name: "NAS-Backup", Address: "192.168.6.21", AuthType: "network"})

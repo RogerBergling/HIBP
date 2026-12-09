@@ -824,6 +824,24 @@ func evaluateSSL(monitor store.Monitor) monitorResult {
 	return monitorResult{status: "ok", message: message}
 }
 
+// hostMaintenanceActive reports whether a host is inside an explicit,
+// time-bounded maintenance window. Monitor states are still recorded, but
+// notifications and alert-history rows are suppressed until the window ends.
+func (s *Server) hostMaintenanceActive(hostID string, now time.Time) bool {
+	if hostID == "" {
+		return false
+	}
+	value, err := s.store.GetSetting("host:"+hostID, "monitor.maintenance_until")
+	if err != nil {
+		return false
+	}
+	until, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return false
+	}
+	return now.UTC().Before(until)
+}
+
 func (s *Server) recordMonitorResult(monitor store.Monitor, hostID, hostName string, result monitorResult, now time.Time) {
 	previous, err := s.store.GetMonitorState(monitor.ID, hostID)
 	if err != nil {
@@ -873,6 +891,12 @@ func (s *Server) recordMonitorResult(monitor store.Monitor, hostID, hostName str
 	// Unknown data is shown in the UI and alert history state, but it is not
 	// emailed. This avoids false alarms for hosts that do not have a capability.
 	if result.status == "unknown" {
+		notify = false
+	}
+	if s.hostMaintenanceActive(hostID, now) {
+		// Maintenance windows are explicit and time-bounded. Keep the real
+		// monitor state and recovery history, but do not flood email or alert
+		// history while the operator is patching or rebooting the host.
 		notify = false
 	}
 	if result.status == "ok" || escalated {

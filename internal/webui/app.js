@@ -3,6 +3,7 @@
 const state = {
   hosts: [],
   hostLastSyslog: {},
+  hostMaintenance: {},
   selectedHosts: new Set(),
   selectedMonitors: new Set(),
   monitorSort: { key: 'name', dir: 'asc' },
@@ -320,6 +321,11 @@ function syncHostSelection() {
     if (!node) continue;
     node.disabled = count === 0;
     node.textContent = count ? 'Reboot selected (' + count + ')' : 'Reboot selected';
+  }
+  const maintenance = $('fleet-maintenance');
+  if (maintenance) {
+    maintenance.disabled = count === 0;
+    maintenance.textContent = count ? 'Maintenance (' + count + ')' : 'Maintenance';
   }
   for (const id of ['table-facts-selected', 'fleet-facts-selected']) {
     const node = $(id);
@@ -938,6 +944,7 @@ async function loadAll(options = {}) {
     state.status = status;
     state.hosts = hosts.hosts || [];
     state.hostLastSyslog = hosts.last_syslog || {};
+    state.hostMaintenance = hosts.maintenance || {};
     state.audit = audit.entries || [];
     state.monitors = monitors.monitors || [];
     state.alerts = alerts.alerts || [];
@@ -1511,10 +1518,12 @@ function renderDashboardAttention(monitors, security) {
   const container = $('dashboard-attention');
   if (!container) return;
   const unreachable = state.hosts.filter((host) => host.status === 'unreachable').length;
+  const maintenanceHosts = state.hosts.filter((host) => hostMaintenanceInfo(host.id)).length;
   const rows = [
     ['Critical monitor alarms', monitors.critical, 'critical', 'monitoring'],
     ['Warning monitor alarms', monitors.warning, 'warn', 'monitoring'],
     ['Acknowledged alarms', monitors.acknowledged, 'ok', 'monitoring'],
+    ['Hosts in maintenance', maintenanceHosts, 'ok', 'hosts'],
     ['Open critical events', Math.max(0, security.critical - security.acknowledged_critical), 'critical', 'events'],
     ['Open warning events', Math.max(0, security.warning - security.acknowledged_warning), 'warn', 'events'],
     ['Unreachable hosts', unreachable, unreachable ? 'critical' : 'ok', 'hosts'],
@@ -1533,7 +1542,24 @@ function lastHostEvent(hostID) {
   return (state.fleetEvents || state.events || []).find((event) => event.host_id === hostID) || null;
 }
 
+function hostMaintenanceInfo(hostID) {
+  const entry = (state.hostMaintenance || {})[hostID];
+  if (!entry || !entry.until) return null;
+  const until = new Date(entry.until).getTime();
+  if (!Number.isFinite(until) || until <= Date.now()) return null;
+  return { until: entry.until, reason: entry.reason || '', untilMs: until };
+}
+
+function maintenanceRemaining(until) {
+  const seconds = Math.max(0, Math.floor((new Date(until).getTime() - Date.now()) / 1000));
+  if (seconds < 60) return 'ends soon';
+  if (seconds < 3600) return Math.ceil(seconds / 60) + 'm left';
+  if (seconds < 86400) return Math.ceil(seconds / 3600) + 'h left';
+  return Math.ceil(seconds / 86400) + 'd left';
+}
+
 function hostMonitorAlerts(hostID) {
+  if (hostMaintenanceInfo(hostID)) return null;
   const items = [];
   for (const monitor of state.monitors || []) {
     if (!monitor.enabled) continue;
@@ -1564,6 +1590,7 @@ function hostRow(host, compact = false) {
   const tr = el('tr');
   const facts = host.facts || {};
   const monitorAlert = hostMonitorAlerts(host.id);
+  const maintenance = hostMaintenanceInfo(host.id);
   const lastEvent = lastHostEvent(host.id);
   const lastSyslogAt = (state.hostLastSyslog || {})[host.id] || '';
   const syslogAt = lastSyslogAt || (lastEvent && lastEvent.source === 'syslog' ? lastEvent.occurred_at : '');
@@ -1703,6 +1730,13 @@ function hostRow(host, compact = false) {
     syslogBadge.style.marginLeft = '4px';
     syslogBadge.title = 'Last accepted syslog event ' + relativeTime(syslogAt);
     statusTd.append(syslogBadge);
+  }
+  if (maintenance) {
+    const badge = el('span', 'badge amber', 'maintenance · ' + maintenanceRemaining(maintenance.until));
+    badge.style.marginLeft = '4px';
+    badge.title = 'Monitor alerts suppressed until ' + new Date(maintenance.until).toLocaleString() +
+      (maintenance.reason ? '\n' + maintenance.reason : '');
+    statusTd.append(badge);
   }
 
   const actionsTd = el('td');
@@ -1978,10 +2012,17 @@ function monitorAggregate(monitor) {
   let worst = 'ok';
   let openWorst = 'ok';
   let acknowledgedOpen = 0;
+  let maintenanceOpen = 0;
   for (const state of states) {
     const status = Object.prototype.hasOwnProperty.call(counts, state.status) ? state.status : 'unknown';
     counts[status]++;
     if (MONITOR_STATUS_RANK[status] > MONITOR_STATUS_RANK[worst]) worst = status;
+    // A maintenance state stays visible with its real status, but does not
+    // count as an open alarm while the explicit window is active.
+    if (status !== 'ok' && hostMaintenanceInfo(state.host_id)) {
+      maintenanceOpen++;
+      continue;
+    }
     // An acknowledged non-OK state stays visible on the monitor but no longer
     // counts as an open alarm. It remains visible in the Acknowledged map group
     // until recovery or severity escalation.
@@ -1992,16 +2033,22 @@ function monitorAggregate(monitor) {
     if (MONITOR_STATUS_RANK[status] > MONITOR_STATUS_RANK[openWorst]) openWorst = status;
   }
   let openStatus = openWorst;
-  if (openWorst === 'ok' && acknowledgedOpen > 0) openStatus = 'acknowledged';
+  if (openWorst === 'ok' && maintenanceOpen > 0) openStatus = 'maintenance';
+  else if (openWorst === 'ok' && acknowledgedOpen > 0) openStatus = 'acknowledged';
   const parts = [];
   if (counts.critical) parts.push(counts.critical + ' critical');
   if (counts.warning) parts.push(counts.warning + ' warning');
   if (counts.unknown) parts.push(counts.unknown + ' unknown');
   if (counts.ok) parts.push(counts.ok + ' ok');
+  if (maintenanceOpen) parts.push(maintenanceOpen + ' maintenance');
   if (acknowledgedOpen) parts.push(acknowledgedOpen + ' acknowledged');
   const title = states
-    .map((entry) => monitorHostName(entry.host_id) + ': ' + entry.status + ' — ' + (entry.message || 'no detail') +
-      (entry.acknowledged_at ? ' (acknowledged)' : ''))
+    .map((entry) => {
+      const maintenance = hostMaintenanceInfo(entry.host_id);
+      return monitorHostName(entry.host_id) + ': ' + entry.status + ' — ' + (entry.message || 'no detail') +
+        (maintenance ? ' (maintenance until ' + new Date(maintenance.until).toLocaleString() + ')' : '') +
+        (entry.acknowledged_at ? ' (acknowledged)' : '');
+    })
     .join('\n');
   const worstState = states
     .filter((entry) => entry.status !== 'ok' && MONITOR_STATUS_RANK[entry.status] === MONITOR_STATUS_RANK[worst])
@@ -2010,7 +2057,7 @@ function monitorAggregate(monitor) {
     ? monitorHostName(worstState.host_id) + ': ' + (worstState.message || worstState.status)
     : '';
   const nonOk = states.filter((entry) => entry.status !== 'ok');
-  const acknowledged = nonOk.filter((entry) => entry.acknowledged_at);
+  const acknowledged = nonOk.filter((entry) => entry.acknowledged_at && !hostMaintenanceInfo(entry.host_id));
   return {
     status: worst,
     openStatus,
@@ -2019,6 +2066,7 @@ function monitorAggregate(monitor) {
     detail,
     nonOk: nonOk.length,
     acknowledged: acknowledged.length,
+    maintenance: maintenanceOpen,
     ackTitle: acknowledged
       .map((entry) => monitorHostName(entry.host_id) + ': acknowledged by ' +
         (entry.acknowledged_by || '?') + (entry.acknowledgement_note ? ' — ' + entry.acknowledgement_note : ''))
@@ -2030,7 +2078,7 @@ function monitorAggregate(monitor) {
 // (unacknowledged) status. Acknowledged alarms stay visible on the monitor and
 // in the map, but no longer inflate the critical/warning counters.
 function monitorStatusCounts() {
-  const counts = { critical: 0, warning: 0, acknowledged: 0, unknown: 0, ok: 0 };
+  const counts = { critical: 0, warning: 0, acknowledged: 0, maintenance: 0, unknown: 0, ok: 0 };
   for (const monitor of state.monitors || []) {
     if (!monitor.enabled) continue;
     const aggregate = monitorAggregate(monitor);
@@ -2047,6 +2095,7 @@ function renderMonitorNavCounts() {
     critical: $('nav-monitor-critical'),
     warning: $('nav-monitor-warning'),
     acknowledged: $('nav-monitor-acknowledged'),
+    maintenance: $('nav-monitor-maintenance'),
     unknown: $('nav-monitor-unknown'),
     ok: $('nav-monitor-ok'),
   };
@@ -2056,8 +2105,8 @@ function renderMonitorNavCounts() {
   const wrapper = $('nav-monitor-counts');
   if (wrapper) {
     wrapper.title = counts.critical + ' critical · ' + counts.warning + ' warning · ' +
-      counts.acknowledged + ' acknowledged · ' + counts.unknown + ' unknown · ' +
-      counts.ok + ' ok (enabled monitors, unacknowledged alarms counted as open)';
+      counts.acknowledged + ' acknowledged · ' + counts.maintenance + ' maintenance · ' +
+      counts.unknown + ' unknown · ' + counts.ok + ' ok (enabled monitors, open alarms counted)';
   }
 }
 
@@ -2094,6 +2143,14 @@ function showMonitorDetails(monitor) {
         ack.title = 'Acknowledged by ' + (entry.acknowledged_by || '?') +
           (entry.acknowledgement_note ? ' — ' + entry.acknowledgement_note : '');
         statusTd.append(ack);
+      }
+      const maintenance = hostMaintenanceInfo(entry.host_id);
+      if (maintenance) {
+        const badge = el('span', 'badge amber', 'maintenance');
+        badge.style.marginLeft = '4px';
+        badge.title = 'Maintenance until ' + new Date(maintenance.until).toLocaleString() +
+          (maintenance.reason ? ' — ' + maintenance.reason : '');
+        statusTd.append(badge);
       }
       const detailTd = el('td', 'alert-detail', entry.message || '—');
       detailTd.title = entry.message || '';
@@ -2245,6 +2302,7 @@ function monitorMapGroups(monitors, aggregates) {
       ['critical', 'Critical'],
       ['warning', 'Warning'],
       ['acknowledged', 'Acknowledged'],
+      ['maintenance', 'Maintenance'],
       ['unknown', 'Unknown'],
       ['ok', 'OK'],
     ].map(([status, label]) => ({
@@ -2272,6 +2330,11 @@ function monitorMapNode(monitor, aggregate) {
     const ack = el('span', 'badge amber', 'ack');
     ack.title = aggregate.acknowledged + ' acknowledged host state(s); current status is unchanged.';
     top.append(ack);
+  }
+  if (aggregate.maintenance) {
+    const maint = el('span', 'badge amber', 'maint');
+    maint.title = aggregate.maintenance + ' host state(s) in a maintenance window.';
+    top.append(maint);
   }
   if (!monitor.enabled) top.append(el('span', 'monitor-node-off', 'off'));
   node.append(top);
@@ -3248,7 +3311,7 @@ function renderMonitoring() {
   const summary = [];
   summary.push(monitors.length + ' monitor' + (monitors.length === 1 ? '' : 's'));
   summary.push(enabled + ' enabled');
-  for (const status of ['critical', 'warning', 'acknowledged', 'unknown', 'ok']) {
+  for (const status of ['critical', 'warning', 'acknowledged', 'maintenance', 'unknown', 'ok']) {
     if (counts[status]) summary.push(counts[status] + ' ' + status);
   }
   $('monitor-summary').textContent = summary.join(' · ');
@@ -3352,6 +3415,12 @@ function renderMonitoring() {
       ack.style.marginTop = '3px';
       ack.title = aggregate.ackTitle || '';
       statusTd.append(ack);
+    }
+    if (Number(aggregate.maintenance || 0) > 0) {
+      const maint = el('span', 'badge amber', 'maintenance ' + aggregate.maintenance);
+      maint.style.marginTop = '3px';
+      maint.title = 'Hosts in maintenance do not notify or count as open alarms.';
+      statusTd.append(maint);
     }
 
     const checkedTd = el('td');
@@ -6153,13 +6222,16 @@ function renderOverviewPanel(panel, data, host) {
     );
     panel.append(grid);
     const actions = el('div', 'modal-actions');
+    const maintenance = el('button', 'btn', hostMaintenanceInfo(host.id) ? 'Maintenance / end' : 'Maintenance');
+    maintenance.type = 'button';
+    maintenance.addEventListener('click', () => showMaintenanceModal([host]));
     const monitor = el('button', 'btn', 'Add SNMP poll monitor');
     monitor.type = 'button';
     monitor.addEventListener('click', () => openSNMPPollMonitor(host));
     const network = el('button', 'btn primary', 'Network settings');
     network.type = 'button';
     network.addEventListener('click', () => showNetworkHostModal(host));
-    actions.append(monitor, network);
+    actions.append(maintenance, monitor, network);
     panel.append(actions);
     return;
   }
@@ -6205,10 +6277,13 @@ function renderOverviewPanel(panel, data, host) {
   );
   panel.append(grid);
   const actions = el('div', 'modal-actions');
+  const maintenance = el('button', 'btn', hostMaintenanceInfo(host.id) ? 'Maintenance / end' : 'Maintenance');
+  maintenance.type = 'button';
+  maintenance.addEventListener('click', () => showMaintenanceModal([host]));
   const syslog = el('button', 'btn', 'Syslog sources');
   syslog.type = 'button';
   syslog.addEventListener('click', () => showSyslogSourcesModal(host));
-  actions.append(syslog);
+  actions.append(maintenance, syslog);
   panel.append(actions);
 }
 
@@ -7221,6 +7296,78 @@ function renderContainersPanel(panel, data, host, reload) {
   });
   actions.append(refresh);
   panel.append(actions);
+}
+
+async function showMaintenanceModal(hosts) {
+  const targets = [...new Map((hosts || []).map((host) => [host.id, host])).values()];
+  if (!targets.length) {
+    toast('Select at least one host', 'error');
+    return;
+  }
+  const active = targets.filter((host) => hostMaintenanceInfo(host.id));
+  const body = el('div', 'modal-body');
+  body.append(el('p', 'muted', 'Maintenance mode suppresses monitor emails and keeps affected monitor states out of the open alarm counts. Checks and the real status remain visible. Security events are not suppressed. The window ends automatically.'));
+  if (active.length) {
+    const current = el('div', 'status-list');
+    for (const host of active) {
+      const info = hostMaintenanceInfo(host.id);
+      const row = el('div');
+      row.append(el('span', '', host.name), el('b', '', 'until ' + new Date(info.until).toLocaleString()));
+      current.append(row);
+    }
+    body.append(current);
+  }
+  const options = el('div', 'form-row');
+  const duration = selectField(options, 'Maintenance window', 'maintenance_minutes', [
+    ['15', '15 minutes'],
+    ['30', '30 minutes'],
+    ['60', '1 hour'],
+    ['120', '2 hours'],
+    ['240', '4 hours'],
+    ['480', '8 hours'],
+    ['1440', '24 hours'],
+  ]);
+  duration.value = '60';
+  const reason = inputField(options, 'Reason (optional)', 'maintenance_reason', 'Kernel patch and reboot');
+  body.append(options);
+  body.append(el('p', 'field-note', 'Use this before patching or rebooting selected hosts. After the window ends, normal email and alarm counting resume automatically; any host still critical is evaluated again on the next monitor check.'));
+  const actions = el('div', 'modal-actions');
+  const cancel = el('button', 'btn', 'Cancel');
+  cancel.type = 'button';
+  const end = el('button', 'btn', 'End maintenance');
+  end.type = 'button';
+  end.disabled = active.length === 0;
+  const start = el('button', 'btn primary', 'Start maintenance');
+  start.type = 'button';
+  actions.append(cancel, end, start);
+  body.append(actions);
+  const close = openModal('Maintenance — ' + targets.length + ' host' + (targets.length === 1 ? '' : 's'), body);
+  cancel.addEventListener('click', close);
+  const hostIDs = targets.map((host) => host.id);
+  const run = async (method, payload, label) => {
+    start.disabled = true;
+    end.disabled = true;
+    try {
+      const result = await api('/api/v1/hosts/maintenance', {
+        method,
+        body: JSON.stringify(payload),
+      });
+      close();
+      await loadAll();
+      toast(label + ' ' + (result.updated || result.cleared || 0) + ' host' +
+        ((result.updated || result.cleared) === 1 ? '' : 's'), 'ok');
+    } catch (error) {
+      start.disabled = false;
+      end.disabled = active.length === 0;
+      toast(error.message, 'error');
+    }
+  };
+  start.addEventListener('click', () => run('POST', {
+    host_ids: hostIDs,
+    minutes: Number(duration.value || 60),
+    reason: reason.value.trim(),
+  }, 'Maintenance started for'));
+  end.addEventListener('click', () => run('DELETE', { host_ids: hostIDs }, 'Maintenance ended for'));
 }
 
 async function showHostDetails(host, initialTab = 'overview') {
@@ -9201,6 +9348,7 @@ function bind() {
   $('fleet-patch-selected').addEventListener('click', () => showFleetPatchModal(selectedHosts()));
   $('fleet-cleanup-selected').addEventListener('click', () => showFleetCleanupModal(selectedHosts()));
   $('fleet-reboot-selected').addEventListener('click', () => showFleetRebootModal(selectedHosts()));
+  $('fleet-maintenance').addEventListener('click', () => showMaintenanceModal(selectedHosts()));
   $('dashboard-manage-hosts').addEventListener('click', () => setView('hosts'));
   $('hosts-select-all-full').addEventListener('change', (event) => setAllHostSelection(event.target.checked));
   $('open-settings').addEventListener('click', showSettingsModal);

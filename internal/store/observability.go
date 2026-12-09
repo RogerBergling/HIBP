@@ -269,6 +269,44 @@ func (s *Store) GetDockerInventory(hostID string) ([]DockerProject, []DockerCont
 	return projects, containers, containerRows.Err()
 }
 
+// HostMaintenanceInfo is the current maintenance window for one host.
+type HostMaintenanceInfo struct {
+	Until  string `json:"until"`
+	Reason string `json:"reason"`
+}
+
+// ListHostMaintenance returns configured maintenance windows keyed by host ID.
+// Expired windows are returned unchanged; callers decide whether they are
+// active.
+func (s *Store) ListHostMaintenance() (map[string]HostMaintenanceInfo, error) {
+	rows, err := s.db.Query(`SELECT scope,key,value FROM settings
+		WHERE scope LIKE 'host:%' AND key IN ('monitor.maintenance_until','monitor.maintenance_reason')`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make(map[string]HostMaintenanceInfo)
+	for rows.Next() {
+		var scope, key, value string
+		if err := rows.Scan(&scope, &key, &value); err != nil {
+			return nil, err
+		}
+		hostID := strings.TrimPrefix(scope, "host:")
+		if hostID == "" || hostID == scope {
+			continue
+		}
+		entry := result[hostID]
+		switch key {
+		case "monitor.maintenance_until":
+			entry.Until = value
+		case "monitor.maintenance_reason":
+			entry.Reason = value
+		}
+		result[hostID] = entry
+	}
+	return result, rows.Err()
+}
+
 func (s *Store) SetSetting(scope, key, value string) error {
 	if scope == "" || key == "" {
 		return errors.New("setting scope and key are required")

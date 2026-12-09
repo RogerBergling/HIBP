@@ -134,6 +134,7 @@
             <span class="nav-status-count critical" id="nav-monitor-critical" title="Monitors with unacknowledged critical alarms">0</span>
             <span class="nav-status-count warning" id="nav-monitor-warning" title="Monitors with unacknowledged warning alarms">0</span>
             <span class="nav-status-count acknowledged" id="nav-monitor-acknowledged" title="Monitors whose non-OK alarms are all acknowledged">0</span>
+            <span class="nav-status-count maintenance" id="nav-monitor-maintenance" title="Monitors whose non-OK states are in host maintenance">0</span>
             <span class="nav-status-count unknown" id="nav-monitor-unknown" title="Unknown monitors">0</span>
             <span class="nav-status-count ok" id="nav-monitor-ok" title="OK monitors">0</span>
           </span>
@@ -302,7 +303,7 @@
             <div class="page-title">Hosts</div>
             <div class="page-sub" id="hosts-page-sub">All managed hosts</div>
           </div>
-          <div class="head-actions"><button class="btn" id="fleet-deploy-package" type="button">Deploy package</button><button class="btn" id="fleet-runbook-selected" type="button" disabled>Runbook</button><button class="btn" id="fleet-facts-selected" type="button" disabled title="Facts also refresh automatically on the configured interval; click to collect now">Collect facts</button><button class="btn" id="fleet-patch-selected" type="button" disabled>Patch selected</button><button class="btn" id="fleet-cleanup-selected" type="button" disabled>Clean up unused</button><button class="btn danger" id="fleet-reboot-selected" type="button" disabled>Reboot selected</button><button class="btn" id="fleet-update-selected" type="button" disabled>Setup selected</button><button class="btn" id="fleet-update-helpers" type="button">Update helpers</button></div>
+          <div class="head-actions"><button class="btn" id="fleet-deploy-package" type="button">Deploy package</button><button class="btn" id="fleet-runbook-selected" type="button" disabled>Runbook</button><button class="btn" id="fleet-facts-selected" type="button" disabled title="Facts also refresh automatically on the configured interval; click to collect now">Collect facts</button><button class="btn" id="fleet-patch-selected" type="button" disabled>Patch selected</button><button class="btn" id="fleet-cleanup-selected" type="button" disabled>Clean up unused</button><button class="btn" id="fleet-maintenance" type="button" disabled>Maintenance</button><button class="btn danger" id="fleet-reboot-selected" type="button" disabled>Reboot selected</button><button class="btn" id="fleet-update-selected" type="button" disabled>Setup selected</button><button class="btn" id="fleet-update-helpers" type="button">Update helpers</button></div>
         </div>
         <section class="card table-card">
           <div class="card-head">
@@ -372,6 +373,7 @@
                 <span><i class="map-dot warning"></i>Warning</span>
                 <span><i class="map-dot critical"></i>Critical</span>
                 <span><i class="map-dot acknowledged"></i>Acknowledged</span>
+                <span><i class="map-dot maintenance"></i>Maintenance</span>
                 <span><i class="map-dot unknown"></i>Unknown</span>
               </div>
               <label class="monitor-map-group-control" for="monitor-map-group">Group by

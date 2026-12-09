@@ -856,6 +856,10 @@ func (s *Store) DeleteHostAs(actor, id string) error {
 		_ = tx.Rollback()
 		return err
 	}
+	if _, err := tx.Exec("DELETE FROM settings WHERE scope=?", "host:"+id); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
 	if err := s.addAuditTx(tx, actor, "delete", "host", id, ""); err != nil {
 		_ = tx.Rollback()
 		return err

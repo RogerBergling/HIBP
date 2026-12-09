@@ -287,6 +287,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/status", s.auth(s.handleStatus))
 	s.mux.HandleFunc("GET /api/v1/hosts", s.auth(s.handleListHosts))
 	s.mux.HandleFunc("POST /api/v1/hosts", s.auth(s.handleCreateHost))
+	s.mux.HandleFunc("POST /api/v1/hosts/maintenance", s.auth(s.handleSetHostMaintenance))
+	s.mux.HandleFunc("DELETE /api/v1/hosts/maintenance", s.auth(s.handleClearHostMaintenance))
 	s.mux.HandleFunc("GET /api/v1/hosts/{id}", s.auth(s.handleGetHost))
 	s.mux.HandleFunc("PUT /api/v1/hosts/{id}", s.auth(s.handleUpdateHost))
 	s.mux.HandleFunc("DELETE /api/v1/hosts/{id}", s.auth(s.handleDeleteHost))

@@ -4,6 +4,40 @@ import (
 	"testing"
 )
 
+func TestHostMaintenanceSettings(t *testing.T) {
+	s := openAuthTestStore(t)
+	hostA, err := s.CreateHost(Host{Name: "web01", Address: "10.0.0.10", Port: 22, Username: "ubuntu",
+		AuthType: "key", KeyPath: "/home/ops/.ssh/id_ed25519"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostB, err := s.CreateHost(Host{Name: "web02", Address: "10.0.0.11", Port: 22, Username: "ubuntu",
+		AuthType: "key", KeyPath: "/home/ops/.ssh/id_ed25519"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	until := "2026-12-09T14:00:00Z"
+	if err := s.SetSetting("host:"+hostA.ID, "monitor.maintenance_until", until); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSetting("host:"+hostA.ID, "monitor.maintenance_reason", "patch window"); err != nil {
+		t.Fatal(err)
+	}
+	maintenance, err := s.ListHostMaintenance()
+	if err != nil || maintenance[hostA.ID].Until != until || maintenance[hostA.ID].Reason != "patch window" {
+		t.Fatalf("unexpected maintenance map: %+v %v", maintenance, err)
+	}
+	if _, ok := maintenance[hostB.ID]; ok {
+		t.Fatalf("unexpected maintenance for host B: %+v", maintenance)
+	}
+	if err := s.DeleteHost(hostA.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetSetting("host:"+hostA.ID, "monitor.maintenance_until"); err == nil {
+		t.Fatal("host maintenance settings were not removed with the host")
+	}
+}
+
 func TestObservabilitySnapshotsAndSettings(t *testing.T) {
 	s := openAuthTestStore(t)
 	host, err := s.CreateHost(Host{

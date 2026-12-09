@@ -1989,6 +1989,16 @@ read-only `auth_type=network` hosts. They have no SSH actions:
     and it stops being checked; alert and event history is retained. This is
     useful for a known false positive or a host that should be watched by a
     different monitor. Monitor updates, including exclusions, are audited.
+  - **Maintenance mode** suppresses monitor noise while patching or rebooting.
+    On **Hosts**, select one or more hosts and choose **Maintenance**, or use
+    the **Maintenance** action in a host's Overview. Pick a window from 15
+    minutes to 24 hours and an optional reason. Checks still run and the real
+    monitor state remains visible, but emails, alert-history rows, and open
+    alarm counters are suppressed for that host until the window ends. Hosts in
+    maintenance appear in a **Maintenance** monitor-map group and carry a
+    maintenance badge. Security events are not suppressed. Windows end
+    automatically; normal alerting resumes on the next check if the host is
+    still critical. Start and end actions are audited.
 - **MIB library:** **Settings → MIB library** imports SMIv1 and SMIv2 MIB files.
   Imported symbols can be used instead of numeric OIDs in the host OID list and
   in `snmp.value` monitor targets. Scalars automatically get the `.0` instance;

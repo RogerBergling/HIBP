@@ -168,7 +168,14 @@ func (s *Server) handleListHosts(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"hosts": hosts, "last_syslog": lastSyslog})
+	maintenance, err := s.store.ListHostMaintenance()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"hosts": hosts, "last_syslog": lastSyslog, "maintenance": maintenance,
+	})
 }
 
 func (s *Server) handleCreateHost(w http.ResponseWriter, r *http.Request) {
