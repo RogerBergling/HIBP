@@ -1,6 +1,6 @@
-> **Live demos and hosted apps:** <https://blog.bergling.net/apps/>
-
 # HIBP - Have I Been Patched
+
+> **Live demos and hosted apps:** <https://blog.bergling.net/apps/>
 
 **Project facts (2026-11-25):** version **0.12.0** · Go 1.27.4 with CGO/SQLCipher + browser UI · `go test`, `go test -race`, `go vet` · MIT licensed.
 
@@ -65,26 +65,9 @@ persisted server-side and appear in a non-blocking activity dock. HIBP records
 audit events and per-host run history. Approval workflows and per-run resulting
 package diffs are not implemented.
 
-## Theme modes
+<img src="docs/hibp.svg" alt="HIBP icon" width="96" height="96">
 
-`APP_THEME` sets the first-visit theme. The header theme toggle saves the
-visitor's explicit choice, which overrides this default.
-
-| Value | Behavior |
-|---|---|
-| `dark` | Dark theme (default) |
-| `light` | Light/white theme |
-| `system` | Follow the browser/OS `prefers-color-scheme` |
-
-Set it in `.env`, `.env.demo`, `.env.production`, or the Compose environment:
-
-```yaml
-environment:
-  - APP_THEME=${APP_THEME:-dark}
-```
-
-Invalid values fall back to `dark`. The server serves the pre-paint resolver at
-`/theme.js`, so there is no theme flash and no rebuild is needed.
+[![blog.bergling.net](https://img.shields.io/badge/blog-blog.bergling.net-21759b?logo=wordpress&logoColor=white)](https://blog.bergling.net)
 
 ## Screenshots
 
@@ -134,6 +117,27 @@ per-host fallbacks.
 > **Upgrading to this build:** run **Update helpers** before using package
 > deployment. The target helper build and sudoers rule must include the
 > `install-package` action; older helpers reject it.
+
+## Theme modes
+
+`APP_THEME` sets the first-visit theme. The header theme toggle saves the
+visitor's explicit choice, which overrides this default.
+
+| Value | Behavior |
+|---|---|
+| `dark` | Dark theme (default) |
+| `light` | Light/white theme |
+| `system` | Follow the browser/OS `prefers-color-scheme` |
+
+Set it in `.env`, `.env.demo`, `.env.production`, or the Compose environment:
+
+```yaml
+environment:
+  - APP_THEME=${APP_THEME:-dark}
+```
+
+Invalid values fall back to `dark`. The server serves the pre-paint resolver at
+`/theme.js`, so there is no theme flash and no rebuild is needed.
 
 ## Contents
 
@@ -4883,7 +4887,6 @@ Current validation status:
 - A release still needs the cross-distro matrix, real target/helper tests,
   backup-restore drills, and a review of the deployment-specific systemd paths
   before broad production use.
-
 
 ## AI assistance
 
