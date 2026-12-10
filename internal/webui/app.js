@@ -4,6 +4,7 @@ const state = {
   hosts: [],
   hostLastSyslog: {},
   hostMaintenance: {},
+  fleetMaintenance: {},
   selectedHosts: new Set(),
   ipam: null,
   selectedMonitors: new Set(),
@@ -951,6 +952,7 @@ async function loadAll(options = {}) {
     state.hosts = hosts.hosts || [];
     state.hostLastSyslog = hosts.last_syslog || {};
     state.hostMaintenance = hosts.maintenance || {};
+    state.fleetMaintenance = hosts.fleet_maintenance ? { ...hosts.fleet_maintenance, global: true } : {};
     state.audit = audit.entries || [];
     state.monitors = monitors.monitors || [];
     state.alerts = alerts.alerts || [];
@@ -1548,12 +1550,19 @@ function lastHostEvent(hostID) {
   return (state.fleetEvents || state.events || []).find((event) => event.host_id === hostID) || null;
 }
 
-function hostMaintenanceInfo(hostID) {
-  const entry = (state.hostMaintenance || {})[hostID];
+function maintenanceWindow(entry) {
   if (!entry || !entry.until) return null;
   const until = new Date(entry.until).getTime();
   if (!Number.isFinite(until) || until <= Date.now()) return null;
-  return { until: entry.until, reason: entry.reason || '', untilMs: until };
+  return { until: entry.until, reason: entry.reason || '', untilMs: until, global: Boolean(entry.global) };
+}
+
+function fleetMaintenanceInfo() {
+  return maintenanceWindow(state.fleetMaintenance);
+}
+
+function hostMaintenanceInfo(hostID) {
+  return maintenanceWindow((state.hostMaintenance || {})[hostID]) || fleetMaintenanceInfo();
 }
 
 function maintenanceRemaining(until) {
@@ -3320,7 +3329,21 @@ function renderMonitoring() {
   for (const status of ['critical', 'warning', 'acknowledged', 'maintenance', 'unknown', 'ok']) {
     if (counts[status]) summary.push(counts[status] + ' ' + status);
   }
+  const global = fleetMaintenanceInfo();
+  if (global) {
+    summary.push('global maintenance until ' + new Date(global.until).toLocaleTimeString());
+  }
   $('monitor-summary').textContent = summary.join(' · ');
+  const globalToggle = $('global-maintenance-toggle');
+  if (globalToggle) {
+    globalToggle.checked = Boolean(global);
+    const label = globalToggle.closest('label');
+    if (label) {
+      label.title = global
+        ? 'Global maintenance until ' + new Date(global.until).toLocaleString() + (global.reason ? ' — ' + global.reason : '')
+        : 'Suppress monitor emails and open alarm counts for every managed host';
+    }
+  }
   renderMonitorNavCounts();
   syncMonitorSortHeaders();
   renderMonitorMap(monitors, aggregates);
@@ -7304,22 +7327,34 @@ function renderContainersPanel(panel, data, host, reload) {
   panel.append(actions);
 }
 
-async function showMaintenanceModal(hosts) {
-  const targets = [...new Map((hosts || []).map((host) => [host.id, host])).values()];
-  if (!targets.length) {
+async function showMaintenanceModal(hosts, config = {}) {
+  const isGlobal = Boolean(config.global);
+  const targets = isGlobal ? [] : [...new Map((hosts || []).map((host) => [host.id, host])).values()];
+  if (!isGlobal && !targets.length) {
     toast('Select at least one host', 'error');
     return;
   }
-  const active = targets.filter((host) => hostMaintenanceInfo(host.id));
+  const global = fleetMaintenanceInfo();
+  const active = isGlobal ? [] : targets.filter((host) => hostMaintenanceInfo(host.id));
+  const hasActive = isGlobal ? Boolean(global) : active.length > 0;
   const body = el('div', 'modal-body');
-  body.append(el('p', 'muted', 'Maintenance mode suppresses monitor emails and keeps affected monitor states out of the open alarm counts. Checks and the real status remain visible. Security events are not suppressed. The window ends automatically.'));
-  if (active.length) {
+  body.append(el('p', 'muted', isGlobal
+    ? 'Global maintenance suppresses monitor emails and open alarm counts for every managed host, including hosts added later. Checks and real status remain visible. Security events are not suppressed. The window ends automatically.'
+    : 'Maintenance mode suppresses monitor emails and keeps affected monitor states out of the open alarm counts. Checks and the real status remain visible. Security events are not suppressed. The window ends automatically.'));
+  if (hasActive) {
     const current = el('div', 'status-list');
-    for (const host of active) {
-      const info = hostMaintenanceInfo(host.id);
+    if (isGlobal) {
       const row = el('div');
-      row.append(el('span', '', host.name), el('b', '', 'until ' + new Date(info.until).toLocaleString()));
+      row.append(el('span', '', 'All managed hosts'), el('b', '', 'until ' + new Date(global.until).toLocaleString()));
       current.append(row);
+      if (global.reason) current.append(el('div', 'field-note', global.reason));
+    } else {
+      for (const host of active) {
+        const info = hostMaintenanceInfo(host.id);
+        const row = el('div');
+        row.append(el('span', '', host.name), el('b', '', 'until ' + new Date(info.until).toLocaleString()));
+        current.append(row);
+      }
     }
     body.append(current);
   }
@@ -7336,18 +7371,22 @@ async function showMaintenanceModal(hosts) {
   duration.value = '60';
   const reason = inputField(options, 'Reason (optional)', 'maintenance_reason', 'Kernel patch and reboot');
   body.append(options);
-  body.append(el('p', 'field-note', 'Use this before patching or rebooting selected hosts. After the window ends, normal email and alarm counting resume automatically; any host still critical is evaluated again on the next monitor check.'));
+  body.append(el('p', 'field-note', isGlobal
+    ? 'Use this before a broad patch or reboot window. Global maintenance covers every managed host and is shown as a checked control on Monitoring.'
+    : 'Use this before patching or rebooting selected hosts. After the window ends, normal email and alarm counting resume automatically; any host still critical is evaluated again on the next monitor check.'));
   const actions = el('div', 'modal-actions');
   const cancel = el('button', 'btn', 'Cancel');
   cancel.type = 'button';
   const end = el('button', 'btn', 'End maintenance');
   end.type = 'button';
-  end.disabled = active.length === 0;
-  const start = el('button', 'btn primary', 'Start maintenance');
+  end.disabled = !hasActive;
+  const start = el('button', 'btn primary', isGlobal ? 'Start global maintenance' : 'Start maintenance');
   start.type = 'button';
   actions.append(cancel, end, start);
   body.append(actions);
-  const close = openModal('Maintenance — ' + targets.length + ' host' + (targets.length === 1 ? '' : 's'), body);
+  const title = isGlobal ? 'Global maintenance — all managed hosts' :
+    'Maintenance — ' + targets.length + ' host' + (targets.length === 1 ? '' : 's');
+  const close = openModal(title, body);
   cancel.addEventListener('click', close);
   const hostIDs = targets.map((host) => host.id);
   const run = async (method, payload, label) => {
@@ -7360,20 +7399,24 @@ async function showMaintenanceModal(hosts) {
       });
       close();
       await loadAll();
-      toast(label + ' ' + (result.updated || result.cleared || 0) + ' host' +
-        ((result.updated || result.cleared) === 1 ? '' : 's'), 'ok');
+      const count = result.updated || result.cleared || 0;
+      toast(label + ' ' + (isGlobal ? 'all hosts' : count + ' host' + (count === 1 ? '' : 's')), 'ok');
     } catch (error) {
       start.disabled = false;
-      end.disabled = active.length === 0;
+      end.disabled = !hasActive;
       toast(error.message, 'error');
     }
   };
   start.addEventListener('click', () => run('POST', {
     host_ids: hostIDs,
+    global: isGlobal,
     minutes: Number(duration.value || 60),
     reason: reason.value.trim(),
-  }, 'Maintenance started for'));
-  end.addEventListener('click', () => run('DELETE', { host_ids: hostIDs }, 'Maintenance ended for'));
+  }, isGlobal ? 'Global maintenance started for' : 'Maintenance started for'));
+  end.addEventListener('click', () => run('DELETE', {
+    host_ids: hostIDs,
+    global: isGlobal,
+  }, isGlobal ? 'Global maintenance ended for' : 'Maintenance ended for'));
 }
 
 async function showHostDetails(host, initialTab = 'overview') {
@@ -9281,15 +9324,41 @@ function formatIPValue(value, bits) {
   return bits === 32 ? formatIPv4Value(value) : formatIPv6Value(value);
 }
 
+function ipv4NetmaskToPrefix(maskText) {
+  const mask = parseIPv4Address(maskText);
+  const bits = mask.value.toString(2).padStart(32, '0');
+  if (!/^1*0*$/.test(bits)) throw new Error('IPv4 netmask bits must be contiguous');
+  const firstZero = bits.indexOf('0');
+  return firstZero < 0 ? 32 : firstZero;
+}
+
 function parseIPCIDR(text) {
   let raw = String(text || '').trim();
   let prefix = null;
+  let suffix = null;
   const slash = raw.lastIndexOf('/');
   if (slash >= 0) {
-    prefix = Number(raw.slice(slash + 1));
-    raw = raw.slice(0, slash);
+    suffix = raw.slice(slash + 1).trim();
+    raw = raw.slice(0, slash).trim();
+    if (!suffix) throw new Error('prefix or netmask is required after /');
+  } else {
+    const parts = raw.split(/\s+/);
+    if (parts.length === 2) {
+      raw = parts[0];
+      suffix = parts[1];
+    } else if (parts.length > 2) {
+      throw new Error('enter an address and one prefix or netmask');
+    }
   }
   const address = parseIPAddress(raw);
+  if (suffix !== null) {
+    if (suffix.includes('.')) {
+      if (address.family !== 'ipv4') throw new Error('dotted netmask input is only valid for IPv4');
+      prefix = ipv4NetmaskToPrefix(suffix);
+    } else {
+      prefix = Number(suffix);
+    }
+  }
   if (prefix === null) prefix = address.bits;
   if (!Number.isInteger(prefix) || prefix < 0 || prefix > address.bits) {
     throw new Error('prefix must be between 0 and ' + address.bits);
@@ -10028,6 +10097,33 @@ function bind() {
   $('open-settings').addEventListener('click', showSettingsModal);
   $('monitor-add').addEventListener('click', () => showMonitorModal());
   $('monitor-import-web').addEventListener('click', () => showWebMonitorImportModal());
+  $('global-maintenance-toggle').addEventListener('change', async (event) => {
+    if (event.target.checked) {
+      event.target.checked = false;
+      await showMaintenanceModal(null, { global: true });
+      return;
+    }
+    const active = fleetMaintenanceInfo();
+    if (!active) {
+      event.target.checked = false;
+      return;
+    }
+    if (!confirm('End global maintenance for all managed hosts?')) {
+      event.target.checked = true;
+      return;
+    }
+    try {
+      await api('/api/v1/hosts/maintenance', {
+        method: 'DELETE',
+        body: JSON.stringify({ global: true }),
+      });
+      await loadAll();
+      toast('Global maintenance ended', 'ok');
+    } catch (error) {
+      event.target.checked = true;
+      toast(error.message, 'error');
+    }
+  });
   $('monitor-add-web').addEventListener('click', () => showMonitorModal(null, {
     type: 'http',
     interval_seconds: 60,

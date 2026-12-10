@@ -191,10 +191,10 @@ cron-based patch schedules are implemented.
   prune its current monitor state. Alert and event history is retained, and
   the monitor update is audited. Exclusions are explicit per monitor; they do
   not affect other monitors.
-- Maintenance mode is an explicit, time-bounded window per host. Checks and the
-  real monitor state remain recorded, but monitor emails, alert-history rows,
-  and open alarm counts are suppressed until it expires. Security events are
-  not suppressed. Start and end actions are audited.
+- Maintenance mode is an explicit, time-bounded window per host or fleet-wide.
+  Checks and the real monitor state remain recorded, but monitor emails,
+  alert-history rows, and open alarm counts are suppressed until it expires.
+  Security events are not suppressed. Start and end actions are audited.
 - Event acknowledgements only mark a retained event as reviewed. They never
   change severity, category, suppression, retention, monitor counts, or
   guardrails. Dashboard severity cards and the sidebar count show unreviewed

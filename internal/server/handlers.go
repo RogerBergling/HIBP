@@ -173,8 +173,16 @@ func (s *Server) handleListHosts(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	var fleetMaintenance store.HostMaintenanceInfo
+	if value, err := s.store.GetSetting("fleet", "monitor.maintenance_until"); err == nil {
+		fleetMaintenance.Until = value
+	}
+	if value, err := s.store.GetSetting("fleet", "monitor.maintenance_reason"); err == nil {
+		fleetMaintenance.Reason = value
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"hosts": hosts, "last_syslog": lastSyslog, "maintenance": maintenance,
+		"fleet_maintenance": fleetMaintenance,
 	})
 }
 

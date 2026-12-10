@@ -382,11 +382,11 @@
           </div>
           <div class="ipcalc-form">
             <label class="field security-search">IP address or CIDR
-              <input id="ipcalc-input" type="text" spellcheck="false" placeholder="192.168.1.10/24 or 2001:db8::1/64" value="192.168.1.10/24">
+              <input id="ipcalc-input" type="text" spellcheck="false" placeholder="192.168.1.10/24, 192.168.1.10 255.255.255.0, or 2001:db8::1/64" value="192.168.1.10/24">
             </label>
             <button class="btn primary" id="ipcalc-run" type="button">Calculate</button>
           </div>
-          <p class="field-note">Enter an address with or without a prefix. Without a prefix, IPv4 uses /32 and IPv6 uses /128. No data leaves this page; all calculations run in your browser.</p>
+          <p class="field-note">Enter an address with or without a prefix. IPv4 accepts <code>/24</code> or a dotted netmask such as <code>255.255.255.0</code> after a space or slash. Without a prefix, IPv4 uses /32 and IPv6 uses /128. No data leaves this page; all calculations run in your browser.</p>
         </section>
         <div id="ipcalc-results"></div>
         <section class="ipcalc-explain">
@@ -444,6 +444,10 @@
             <div class="page-sub">Host health, Docker, services, and standalone web endpoints with email alerts.</div>
           </div>
           <div class="head-actions">
+            <label class="live-toggle" id="global-maintenance-control" title="Suppress monitor emails and open alarm counts for every managed host">
+              <input type="checkbox" id="global-maintenance-toggle">
+              <span>Global maintenance</span>
+            </label>
             <button class="btn" id="monitor-events" type="button">Security dashboard</button>
             <button class="btn" id="monitor-notifications" type="button">Email settings</button>
             <button class="btn" id="monitor-import-web" type="button">Import web links</button>

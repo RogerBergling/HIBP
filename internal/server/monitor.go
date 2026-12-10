@@ -828,18 +828,21 @@ func evaluateSSL(monitor store.Monitor) monitorResult {
 // time-bounded maintenance window. Monitor states are still recorded, but
 // notifications and alert-history rows are suppressed until the window ends.
 func (s *Server) hostMaintenanceActive(hostID string, now time.Time) bool {
-	if hostID == "" {
-		return false
+	scopes := []string{"fleet"}
+	if hostID != "" {
+		scopes = append([]string{"host:" + hostID}, scopes...)
 	}
-	value, err := s.store.GetSetting("host:"+hostID, "monitor.maintenance_until")
-	if err != nil {
-		return false
+	for _, scope := range scopes {
+		value, err := s.store.GetSetting(scope, "monitor.maintenance_until")
+		if err != nil {
+			continue
+		}
+		until, err := time.Parse(time.RFC3339Nano, value)
+		if err == nil && now.UTC().Before(until) {
+			return true
+		}
 	}
-	until, err := time.Parse(time.RFC3339Nano, value)
-	if err != nil {
-		return false
-	}
-	return now.UTC().Before(until)
+	return false
 }
 
 func (s *Server) recordMonitorResult(monitor store.Monitor, hostID, hostName string, result monitorResult, now time.Time) {

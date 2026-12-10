@@ -1322,7 +1322,8 @@ func TestHostMaintenanceAPI(t *testing.T) {
 	}
 	resp = request(t, http.MethodGet, ts.URL+"/api/v1/hosts", "test-token", "")
 	var listed struct {
-		Maintenance map[string]store.HostMaintenanceInfo `json:"maintenance"`
+		Maintenance      map[string]store.HostMaintenanceInfo `json:"maintenance"`
+		FleetMaintenance store.HostMaintenanceInfo            `json:"fleet_maintenance"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&listed); err != nil {
 		_ = resp.Body.Close()
@@ -1341,6 +1342,40 @@ func TestHostMaintenanceAPI(t *testing.T) {
 	_ = resp.Body.Close()
 	if _, err := db.GetSetting("host:"+host.ID, "monitor.maintenance_until"); err == nil {
 		t.Fatal("maintenance setting was not cleared")
+	}
+	resp = request(t, http.MethodPost, ts.URL+"/api/v1/hosts/maintenance", "test-token",
+		`{"global":true,"minutes":30,"reason":"global patch window"}`)
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		t.Fatalf("start global maintenance failed: %d %s", resp.StatusCode, raw)
+	}
+	var globalStarted struct {
+		Until string `json:"until"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&globalStarted); err != nil {
+		_ = resp.Body.Close()
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	resp = request(t, http.MethodGet, ts.URL+"/api/v1/hosts", "test-token", "")
+	if err := json.NewDecoder(resp.Body).Decode(&listed); err != nil {
+		_ = resp.Body.Close()
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if listed.FleetMaintenance.Until != globalStarted.Until ||
+		listed.FleetMaintenance.Reason != "global patch window" {
+		t.Fatalf("global maintenance not present in host list: %+v", listed.FleetMaintenance)
+	}
+	resp = request(t, http.MethodDelete, ts.URL+"/api/v1/hosts/maintenance", "test-token", `{"global":true}`)
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		t.Fatalf("end global maintenance failed: %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+	if _, err := db.GetSetting("fleet", "monitor.maintenance_until"); err == nil {
+		t.Fatal("global maintenance setting was not cleared")
 	}
 	resp = request(t, http.MethodPost, ts.URL+"/api/v1/hosts/maintenance", "test-token", `{"host_ids":[]}`)
 	if resp.StatusCode != http.StatusBadRequest {
@@ -1377,7 +1412,18 @@ func TestMonitorMaintenanceSuppressesAlerts(t *testing.T) {
 	if err := db.DeleteSetting("host:"+host.ID, "monitor.maintenance_until"); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.SetSetting("fleet", "monitor.maintenance_until", until); err != nil {
+		t.Fatal(err)
+	}
 	app.recordMonitorResult(monitor, host.ID, host.Name, monitorResult{status: "critical", message: "96%"}, now.Add(2*time.Minute))
+	events, err = db.ListAlertEvents(10)
+	if err != nil || len(events) != 0 {
+		t.Fatalf("global maintenance should suppress alert history: %+v %v", events, err)
+	}
+	if err := db.DeleteSetting("fleet", "monitor.maintenance_until"); err != nil {
+		t.Fatal(err)
+	}
+	app.recordMonitorResult(monitor, host.ID, host.Name, monitorResult{status: "critical", message: "97%"}, now.Add(4*time.Minute))
 	events, err = db.ListAlertEvents(10)
 	if err != nil || len(events) != 1 {
 		t.Fatalf("alerting did not resume after maintenance: %+v %v", events, err)

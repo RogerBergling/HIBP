@@ -12,6 +12,7 @@ type hostMaintenanceRequest struct {
 	Minutes int      `json:"minutes"`
 	Until   string   `json:"until"`
 	Reason  string   `json:"reason"`
+	Global  bool     `json:"global"`
 }
 
 func normalizeMaintenanceHostIDs(ids []string) []string {
@@ -35,11 +36,6 @@ func (s *Server) handleSetHostMaintenance(w http.ResponseWriter, r *http.Request
 	var request hostMaintenanceRequest
 	if err := decodeJSON(w, r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
-		return
-	}
-	hostIDs := normalizeMaintenanceHostIDs(request.HostIDs)
-	if len(hostIDs) == 0 {
-		writeError(w, http.StatusBadRequest, "select at least one host")
 		return
 	}
 	reason := strings.TrimSpace(request.Reason)
@@ -71,13 +67,34 @@ func (s *Server) handleSetHostMaintenance(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "maintenance must end in the future")
 		return
 	}
+	untilValue := until.Format(time.RFC3339Nano)
+	if request.Global {
+		if err := s.store.SetSetting("fleet", "monitor.maintenance_until", untilValue); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if err := s.store.SetSetting("fleet", "monitor.maintenance_reason", reason); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		_ = s.store.AddAudit(s.auditActor(r), "host-maintenance-start", "fleet", "all",
+			fmt.Sprintf("global until=%s reason=%q", untilValue, reason))
+		writeJSON(w, http.StatusOK, map[string]any{
+			"updated": 1, "global": true, "until": untilValue, "reason": reason,
+		})
+		return
+	}
+	hostIDs := normalizeMaintenanceHostIDs(request.HostIDs)
+	if len(hostIDs) == 0 {
+		writeError(w, http.StatusBadRequest, "select at least one host")
+		return
+	}
 	for _, hostID := range hostIDs {
 		if _, err := s.store.GetHost(hostID); err != nil {
 			writeError(w, http.StatusNotFound, "host not found: "+hostID)
 			return
 		}
 	}
-	untilValue := until.Format(time.RFC3339Nano)
 	for _, hostID := range hostIDs {
 		scope := "host:" + hostID
 		if err := s.store.SetSetting(scope, "monitor.maintenance_until", untilValue); err != nil {
@@ -100,6 +117,19 @@ func (s *Server) handleClearHostMaintenance(w http.ResponseWriter, r *http.Reque
 	var request hostMaintenanceRequest
 	if err := decodeJSON(w, r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	if request.Global {
+		if err := s.store.DeleteSetting("fleet", "monitor.maintenance_until"); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if err := s.store.DeleteSetting("fleet", "monitor.maintenance_reason"); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		_ = s.store.AddAudit(s.auditActor(r), "host-maintenance-end", "fleet", "all", "global")
+		writeJSON(w, http.StatusOK, map[string]any{"cleared": 1, "global": true})
 		return
 	}
 	hostIDs := normalizeMaintenanceHostIDs(request.HostIDs)
