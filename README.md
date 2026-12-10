@@ -151,6 +151,7 @@ per-host fallbacks.
 - [Production deployment checklist](#production-deployment-checklist)
 - [Authentication and MFA](#authentication-and-mfa)
 - [Docker, system information, and monitoring](#docker-system-information-and-monitoring)
+- [IP planner and calculator](#ip-planner-and-calculator)
 - [Enterprise monitoring design](docs/enterprise-monitoring.md)
 - [Target sudo setup](#target-sudo-setup)
 - [What HIBP is](#what-hibp-is)
@@ -401,7 +402,7 @@ HIBP_SSH_DIR=./secrets/ssh
 HIBP_PASSPHRASE_FILE=./secrets/db.passphrase
 ```
 
-`:edge` contains schema 29 and can migrate older local databases forward. It is
+`:edge` contains schema 30 and can migrate older local databases forward. It is
 an unreleased build; after validating the migration, switch to a pinned release
 or image digest.
 
@@ -2213,6 +2214,37 @@ commit:
 | CMDB preview and merge/overwrite choice |
 | --- |
 | ![CMDB preview and merge/overwrite choice](docs/screenshots/cmdb-import.png) |
+
+### IP planner and calculator
+
+The **IP planner** is a separate inventory for network ranges and address
+assignments. It does not modify host or SNMP configuration.
+
+- Add **IPv4 or IPv6 subnets** with a CIDR range, name, VLAN, gateway, DNS
+  servers, and description. The subnet card shows the range, utilization, and
+  every assigned address.
+- Assign individual IPs inside a subnet. Each address can be:
+  - **DHCP** — dynamically leased from a pool.
+  - **DHCP reservation** — pinned to a device while still managed by DHCP.
+  - **Static / hard set** — configured manually on the device.
+- Optionally record the service **port**, object name, object type
+  (application, VM, printer, VIP, and so on), and notes.
+- The planner rejects addresses outside the subnet, IPv4 network/broadcast
+  addresses, and duplicate addresses in the same subnet. IPv6 and IPv4
+  point-to-point `/31` or `/32` ranges are supported.
+- Search and state filters make large plans manageable. Subnet and address
+  changes are audited.
+
+The **IP calculator** page performs all calculations locally in the browser. It
+shows the network, first/last usable address, IPv4 broadcast, netmask, wildcard,
+host-bit count, total and usable address counts, address scope, binary IPv4, and
+expanded IPv6. A subnet splitter lists the resulting child ranges. The same page
+explains CIDR, network/broadcast addresses, IPv4 versus IPv6, private and special
+ranges, DHCP/reservation/static choices, and subnetting.
+
+| IP planner with IPv4, IPv6, DHCP, reservations, and static assignments | IPv6 calculator with ranges, split, and explanations |
+| --- | --- |
+| ![IP planner with subnets and address assignments](docs/screenshots/ip-planner.png) | ![IPv6 calculator with subnet details and split ranges](docs/screenshots/ip-calculator.png) |
 
 ### Delivery phases
 
@@ -4186,7 +4218,7 @@ not accept passwords, private keys, or scripts.
 
 ### Schema migrations
 
-- Current schema version: **29** (`029_host_event_acknowledgements.sql`). The `v0.6.9`
+- Current schema version: **30** (`030_ip_planner.sql`). The `v0.6.9`
   release used schema 9; `v0.6.6` used schema 8; `v0.6.2` used schema 7;
   `v0.5.1` used schema 6; `v0.5.0` and earlier used their respective earlier
   migrations.

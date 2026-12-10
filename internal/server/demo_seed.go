@@ -370,6 +370,44 @@ func SeedDemo(st *store.Store) error {
 		return err
 	}
 
-	_ = st.AddAudit(demoUsername, "demo-data", "system", "", "Fake fleet, monitoring, schedules, and jobs seeded")
+	lan, err := st.CreateIPSubnet(store.IPSubnet{
+		Name: "Office LAN", CIDR: "10.20.0.0/24", VLAN: "20", Gateway: "10.20.0.1",
+		DNS: "10.20.0.53, 1.1.1.1", Description: "Servers and managed workstations",
+	})
+	if err != nil {
+		return err
+	}
+	lab, err := st.CreateIPSubnet(store.IPSubnet{
+		Name: "Lab network", CIDR: "10.20.20.0/25", VLAN: "120", Gateway: "10.20.20.1",
+		DNS: "10.20.0.53", Description: "Security lab and temporary test systems",
+	})
+	if err != nil {
+		return err
+	}
+	v6, err := st.CreateIPSubnet(store.IPSubnet{
+		Name: "Primary IPv6", CIDR: "2001:db8:20::/64", VLAN: "20", Gateway: "2001:db8:20::1",
+		DNS: "2001:4860:4860::8888", Description: "Dual-stack server network (documentation prefix)",
+	})
+	if err != nil {
+		return err
+	}
+	allocations := []store.IPAllocation{
+		{SubnetID: lan.ID, Address: "10.20.0.11", State: "static", ObjectName: "web01", ObjectType: "application", Port: 443, Notes: "Primary web frontend"},
+		{SubnetID: lan.ID, Address: "10.20.0.12", State: "dhcp", ObjectName: "web02", ObjectType: "VM", Notes: "Staging node"},
+		{SubnetID: lan.ID, Address: "10.20.0.21", State: "static", ObjectName: "db01", ObjectType: "database", Port: 5432},
+		{SubnetID: lan.ID, Address: "10.20.0.31", State: "static", ObjectName: "docker01", ObjectType: "application", Port: 443},
+		{SubnetID: lan.ID, Address: "10.20.0.50", State: "reservation", ObjectName: "office-printer", ObjectType: "printer", Notes: "DHCP reservation by MAC"},
+		{SubnetID: lab.ID, Address: "10.20.20.10", State: "dhcp", ObjectName: "kali-lab", ObjectType: "VM"},
+		{SubnetID: lab.ID, Address: "10.20.20.20", State: "reservation", ObjectName: "analyzer", ObjectType: "appliance", Port: 8443},
+		{SubnetID: v6.ID, Address: "2001:db8:20::11", State: "static", ObjectName: "web01", ObjectType: "application", Port: 443},
+		{SubnetID: v6.ID, Address: "2001:db8:20::21", State: "static", ObjectName: "db01", ObjectType: "database", Port: 5432},
+	}
+	for _, allocation := range allocations {
+		if _, err := st.CreateIPAllocation(allocation); err != nil {
+			return err
+		}
+	}
+
+	_ = st.AddAudit(demoUsername, "demo-data", "system", "", "Fake fleet, monitoring, schedules, jobs, and IP plan seeded")
 	return nil
 }

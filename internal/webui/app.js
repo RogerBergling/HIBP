@@ -5,6 +5,7 @@ const state = {
   hostLastSyslog: {},
   hostMaintenance: {},
   selectedHosts: new Set(),
+  ipam: null,
   selectedMonitors: new Set(),
   monitorSort: { key: 'name', dir: 'asc' },
   monitorMapGroup: 'status',
@@ -534,8 +535,11 @@ function updateUserDisplay() {
 
 function setView(view) {
   state.view = view;
-  const sections = ['dashboard', 'hosts', 'audit', 'monitoring', 'events', 'schedules'];
-  const labels = { dashboard: 'Overview', hosts: 'Hosts', audit: 'Audit log', monitoring: 'Monitoring', events: 'Security dashboard', schedules: 'Schedules' };
+  const sections = ['dashboard', 'hosts', 'ipam', 'ipcalc', 'audit', 'monitoring', 'events', 'schedules'];
+  const labels = {
+    dashboard: 'Overview', hosts: 'Hosts', ipam: 'IP planner', ipcalc: 'IP calculator',
+    audit: 'Audit log', monitoring: 'Monitoring', events: 'Security dashboard', schedules: 'Schedules',
+  };
   for (const section of sections) {
     const node = $('view-' + section);
     if (node) node.classList.toggle('hidden', section !== view);
@@ -547,6 +551,8 @@ function setView(view) {
   if (view === 'monitoring') renderMonitoring();
   if (view === 'events') renderEventTable();
   if (view === 'schedules') renderSchedules();
+  if (view === 'ipam') loadIPAM().catch((error) => toast(error.message, 'error'));
+  if (view === 'ipcalc') runIPCalculator();
 }
 
 async function api(path, options = {}) {
@@ -9172,6 +9178,655 @@ function bindTheme() {
   });
 }
 
+// ------------------------------------------------------------------
+// IP planner and IPv4/IPv6 calculator
+// ------------------------------------------------------------------
+
+function parseIPv4Address(text) {
+  const parts = String(text || '').trim().split('.');
+  if (parts.length !== 4) throw new Error('invalid IPv4 address');
+  let value = 0n;
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) throw new Error('invalid IPv4 address');
+    const octet = Number(part);
+    if (octet > 255) throw new Error('invalid IPv4 address');
+    value = (value << 8n) | BigInt(octet);
+  }
+  return { family: 'ipv4', bits: 32, value };
+}
+
+function parseIPv6Address(text) {
+  let raw = String(text || '').trim();
+  const zone = raw.indexOf('%');
+  if (zone >= 0) raw = raw.slice(0, zone);
+  if (!raw.includes(':')) throw new Error('invalid IPv6 address');
+  const double = raw.indexOf('::');
+  if (double >= 0 && raw.indexOf('::', double + 2) >= 0) throw new Error('invalid IPv6 address');
+  const headText = double >= 0 ? raw.slice(0, double) : raw;
+  const tailText = double >= 0 ? raw.slice(double + 2) : '';
+  let head = headText ? headText.split(':') : [];
+  let tail = tailText ? tailText.split(':') : [];
+  const expandIPv4Tail = (groups) => {
+    if (!groups.length) return groups;
+    const last = groups[groups.length - 1];
+    if (!last.includes('.')) return groups;
+    const v4 = parseIPv4Address(last);
+    return [
+      ...groups.slice(0, -1),
+      Number((v4.value >> 16n) & 0xffffn).toString(16),
+      Number(v4.value & 0xffffn).toString(16),
+    ];
+  };
+  head = expandIPv4Tail(head);
+  tail = expandIPv4Tail(tail);
+  const validGroup = (group) => /^[0-9a-f]{1,4}$/i.test(group);
+  if (!head.every(validGroup) || !tail.every(validGroup)) throw new Error('invalid IPv6 address');
+  if (double < 0 && head.length !== 8) throw new Error('invalid IPv6 address');
+  const missing = 8 - head.length - tail.length;
+  if (missing < 0 || (double >= 0 && missing === 0)) throw new Error('invalid IPv6 address');
+  const groups = double >= 0 ? [...head, ...Array(missing).fill('0'), ...tail] : head;
+  let value = 0n;
+  for (const group of groups) value = (value << 16n) | BigInt(parseInt(group, 16));
+  return { family: 'ipv6', bits: 128, value };
+}
+
+function parseIPAddress(text) {
+  const value = String(text || '').trim();
+  if (value.includes(':')) return parseIPv6Address(value);
+  return parseIPv4Address(value);
+}
+
+function formatIPv4Value(value) {
+  return [24n, 16n, 8n, 0n].map((shift) => Number((value >> shift) & 0xffn)).join('.');
+}
+
+function formatIPv6Value(value) {
+  const groups = [];
+  for (let index = 0; index < 8; index++) {
+    groups.push(Number((value >> BigInt((7 - index) * 16)) & 0xffffn));
+  }
+  if (groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff) {
+    return '::ffff:' + formatIPv4Value((BigInt(groups[6]) << 16n) | BigInt(groups[7]));
+  }
+  let bestStart = -1;
+  let bestLength = 0;
+  for (let index = 0; index < groups.length; index++) {
+    if (groups[index] !== 0) continue;
+    let end = index;
+    while (end < groups.length && groups[end] === 0) end++;
+    if (end - index > bestLength) {
+      bestStart = index;
+      bestLength = end - index;
+    }
+    index = end - 1;
+  }
+  if (bestLength < 2) return groups.map((group) => group.toString(16)).join(':');
+  const left = groups.slice(0, bestStart).map((group) => group.toString(16)).join(':');
+  const right = groups.slice(bestStart + bestLength).map((group) => group.toString(16)).join(':');
+  if (!left && !right) return '::';
+  if (!left) return '::' + right;
+  if (!right) return left + '::';
+  return left + '::' + right;
+}
+
+function formatIPv6Expanded(value) {
+  const groups = [];
+  for (let index = 0; index < 8; index++) {
+    groups.push(Number((value >> BigInt((7 - index) * 16)) & 0xffffn).toString(16).padStart(4, '0'));
+  }
+  return groups.join(':');
+}
+
+function formatIPValue(value, bits) {
+  return bits === 32 ? formatIPv4Value(value) : formatIPv6Value(value);
+}
+
+function parseIPCIDR(text) {
+  let raw = String(text || '').trim();
+  let prefix = null;
+  const slash = raw.lastIndexOf('/');
+  if (slash >= 0) {
+    prefix = Number(raw.slice(slash + 1));
+    raw = raw.slice(0, slash);
+  }
+  const address = parseIPAddress(raw);
+  if (prefix === null) prefix = address.bits;
+  if (!Number.isInteger(prefix) || prefix < 0 || prefix > address.bits) {
+    throw new Error('prefix must be between 0 and ' + address.bits);
+  }
+  const hostBits = address.bits - prefix;
+  const hostMask = (1n << BigInt(hostBits)) - 1n;
+  const fullMask = (1n << BigInt(address.bits)) - 1n;
+  const mask = fullMask ^ hostMask;
+  const network = address.value & mask;
+  const broadcast = network | hostMask;
+  const total = 1n << BigInt(hostBits);
+  const usable = address.family === 'ipv4' && prefix <= 30 ? total - 2n : total;
+  const first = address.family === 'ipv4' && prefix <= 30 ? network + 1n : network;
+  const last = address.family === 'ipv4' && prefix <= 30 ? broadcast - 1n : broadcast;
+  return {
+    ...address, input: String(text || '').trim(), prefix, hostBits, mask, network,
+    first, last, broadcast, total, usable,
+    netmask: formatIPValue(mask, address.bits),
+    wildcard: formatIPValue(fullMask ^ mask, address.bits),
+  };
+}
+
+function bigIntInPrefix(value, networkText, prefix) {
+  const network = parseIPAddress(networkText);
+  const bits = network.bits;
+  const hostBits = bits - prefix;
+  const mask = ((1n << BigInt(bits)) - 1n) ^ ((1n << BigInt(hostBits)) - 1n);
+  return (value & mask) === (network.value & mask);
+}
+
+function ipScopeText(result) {
+  if (result.family === 'ipv4') {
+    const value = result.network;
+    if (bigIntInPrefix(value, '0.0.0.0', 8)) return 'Reserved / this network';
+    if (bigIntInPrefix(value, '10.0.0.0', 8)) return 'Private (RFC 1918)';
+    if (bigIntInPrefix(value, '100.64.0.0', 10)) return 'Carrier-grade NAT';
+    if (bigIntInPrefix(value, '127.0.0.0', 8)) return 'Loopback';
+    if (bigIntInPrefix(value, '169.254.0.0', 16)) return 'Link-local';
+    if (bigIntInPrefix(value, '172.16.0.0', 12)) return 'Private (RFC 1918)';
+    if (bigIntInPrefix(value, '192.168.0.0', 16)) return 'Private (RFC 1918)';
+    if (bigIntInPrefix(value, '192.0.2.0', 24) || bigIntInPrefix(value, '198.51.100.0', 24) ||
+        bigIntInPrefix(value, '203.0.113.0', 24)) return 'Documentation';
+    if (bigIntInPrefix(value, '198.18.0.0', 15)) return 'Benchmarking';
+    if (bigIntInPrefix(value, '224.0.0.0', 4)) return 'Multicast';
+    if (bigIntInPrefix(value, '240.0.0.0', 4)) return 'Reserved';
+    return 'Public / globally routable';
+  }
+  const value = result.network;
+  if (value === 0n) return 'Unspecified';
+  if (value === 1n) return 'Loopback';
+  if (bigIntInPrefix(value, 'fc00::', 7)) return 'Unique local';
+  if (bigIntInPrefix(value, 'fe80::', 10)) return 'Link-local';
+  if (bigIntInPrefix(value, 'ff00::', 8)) return 'Multicast';
+  if (bigIntInPrefix(value, '2001:db8::', 32)) return 'Documentation';
+  if (bigIntInPrefix(value, '2001::', 32)) return 'Teredo';
+  if (bigIntInPrefix(value, '2002::', 16)) return '6to4';
+  if (bigIntInPrefix(value, '2000::', 3)) return 'Global unicast';
+  return 'Reserved / special purpose';
+}
+
+function formatAddressCount(value) {
+  return value.toString();
+}
+
+function compareIPAddressText(left, right) {
+  try {
+    const a = parseIPAddress(left);
+    const b = parseIPAddress(right);
+    if (a.bits !== b.bits) return a.bits - b.bits;
+    return a.value < b.value ? -1 : a.value > b.value ? 1 : 0;
+  } catch {
+    return String(left).localeCompare(String(right));
+  }
+}
+
+function splitIPSubnets(result, newPrefix, limit = 64) {
+  if (!Number.isInteger(newPrefix) || newPrefix <= result.prefix || newPrefix > result.bits) {
+    throw new Error('new prefix must be larger than the current prefix and at most /' + result.bits);
+  }
+  const count = 1n << BigInt(newPrefix - result.prefix);
+  const shown = count > BigInt(limit) ? limit : Number(count);
+  const step = 1n << BigInt(result.bits - newPrefix);
+  const rows = [];
+  for (let index = 0; index < shown; index++) {
+    const network = result.network + BigInt(index) * step;
+    const last = network + step - 1n;
+    rows.push({
+      prefix: newPrefix,
+      network,
+      last,
+      text: formatIPValue(network, result.bits) + '/' + newPrefix,
+      range: formatIPValue(network, result.bits) + ' – ' + formatIPValue(last, result.bits),
+    });
+  }
+  return { rows, total: count, shown };
+}
+
+function ipamBadge(state, label) {
+  const cls = state === 'dhcp' ? 'amber' : state === 'reservation' ? 'blue' : 'green';
+  return el('span', 'badge ' + cls, label);
+}
+
+function ipamStateLabel(state) {
+  if (state === 'dhcp') return 'DHCP';
+  if (state === 'reservation') return 'DHCP reservation';
+  return 'Static';
+}
+
+function ipamUsage(subnet) {
+  const allocations = subnet.allocations || [];
+  let info = null;
+  try {
+    info = parseIPCIDR(subnet.cidr);
+  } catch {
+    return { text: allocations.length + ' assigned', percent: null };
+  }
+  if (info.family === 'ipv6') {
+    return { text: allocations.length + ' assigned', percent: null };
+  }
+  if (info.usable <= 0n) return { text: allocations.length + ' assigned', percent: null };
+  const percent = Math.min(100, Number((BigInt(allocations.length) * 100n) / info.usable));
+  return {
+    text: allocations.length + ' / ' + info.usable.toString() + ' usable',
+    percent,
+  };
+}
+
+async function loadIPAM() {
+  const data = await api('/api/v1/ipam');
+  state.ipam = data;
+  if (state.view === 'ipam') renderIPAM();
+}
+
+function ipamStatCard(label, value, unit, foot, cls) {
+  const box = el('div', 'stat');
+  const top = el('div', 'stat-top');
+  const iconBox = el('span', 'stat-icon ' + cls);
+  iconBox.append(icon(cls === 'red' ? 'pending' : 'server'));
+  top.append(iconBox, el('span', '', label));
+  box.append(top);
+  const valueNode = el('div', 'stat-value', value);
+  valueNode.append(el('small', '', unit));
+  box.append(valueNode, el('div', 'stat-foot', foot));
+  return box;
+}
+
+function renderIPAM() {
+  const container = $('ipam-subnets');
+  const stats = $('ipam-stats');
+  if (!container || !stats) return;
+  const data = state.ipam || { subnets: [], summary: {} };
+  const summary = data.summary || {};
+  const subnets = data.subnets || [];
+  const dynamic = (summary.dhcp || 0) + (summary.reservation || 0);
+  stats.replaceChildren(
+    ipamStatCard('Subnets', summary.subnets || 0, 'networks', (summary.subnets || 0) + ' IPv4/IPv6 ranges', ''),
+    ipamStatCard('Allocated IPs', summary.allocations || 0, 'addresses', 'Across all subnets', 'green'),
+    ipamStatCard('DHCP managed', dynamic, 'addresses', (summary.dhcp || 0) + ' leases · ' + (summary.reservation || 0) + ' reservations', 'amber'),
+    ipamStatCard('Static / hard set', summary.static || 0, 'addresses', 'Configured manually', ''),
+  );
+  const search = $('ipam-search');
+  const stateFilter = $('ipam-state-filter');
+  const query = search ? search.value.trim().toLowerCase() : '';
+  const selectedState = stateFilter ? stateFilter.value : '';
+  const pageSub = $('ipam-page-sub');
+  if (pageSub) pageSub.textContent = (summary.subnets || 0) + ' subnets · ' + (summary.allocations || 0) + ' allocated addresses';
+  container.replaceChildren();
+  if (!subnets.length) {
+    const empty = el('div', 'ipam-empty');
+    empty.append(el('h3', '', 'No subnets yet'));
+    empty.append(el('p', 'muted', 'Add a subnet or CIDR range, then assign IPs to applications, devices, or other objects.'));
+    const button = el('button', 'btn primary', 'Add your first subnet');
+    button.type = 'button';
+    button.addEventListener('click', () => showIPSubnetModal());
+    empty.append(button);
+    container.append(empty);
+    return;
+  }
+  let shown = 0;
+  for (const subnet of subnets) {
+    const allocations = (subnet.allocations || []).slice().sort((left, right) =>
+      compareIPAddressText(left.address, right.address));
+    const subnetText = [subnet.name, subnet.cidr, subnet.vlan, subnet.gateway, subnet.dns, subnet.description]
+      .filter(Boolean).join(' ').toLowerCase();
+    const filtered = allocations.filter((allocation) => {
+      if (selectedState && allocation.state !== selectedState) return false;
+      if (query && !subnetText.includes(query)) {
+        const text = [allocation.address, allocation.object_name, allocation.object_type, allocation.notes]
+          .filter(Boolean).join(' ').toLowerCase();
+        if (!text.includes(query)) return false;
+      }
+      return true;
+    });
+    if (selectedState && !filtered.length) continue;
+    if (query && !subnetText.includes(query) && !filtered.length) continue;
+    shown += 1;
+    container.append(ipamSubnetCard(subnet, filtered));
+  }
+  if (!shown) {
+    container.append(el('div', 'ipam-empty', 'No subnets or addresses match the current filter.'));
+  }
+}
+
+function ipamSubnetCard(subnet, allocations) {
+  const card = el('section', 'card ipam-subnet');
+  const head = el('div', 'ipam-subnet-head');
+  const title = el('div', 'ipam-subnet-title');
+  title.append(el('h3', '', subnet.name || 'Unnamed subnet'));
+  const meta = el('div', 'ipam-subnet-meta');
+  meta.append(el('span', 'ipam-cidr', subnet.cidr || ''));
+  if (subnet.vlan) meta.append(el('span', '', 'VLAN ' + subnet.vlan));
+  if (subnet.gateway) meta.append(el('span', '', 'GW ' + subnet.gateway));
+  if (subnet.dns) meta.append(el('span', '', 'DNS ' + subnet.dns));
+  if (subnet.description) meta.append(el('span', '', subnet.description));
+  title.append(meta);
+  head.append(title);
+  const usage = ipamUsage(subnet);
+  const usageWrap = el('div', 'ipam-usage');
+  const usageLabel = el('div', 'ipam-usage-label');
+  usageLabel.append(el('span', '', usage.text), el('span', '', usage.percent === null ? 'assignment count' : usage.percent + '%'));
+  usageWrap.append(usageLabel);
+  if (usage.percent !== null) {
+    const track = el('div', 'ipam-usage-track');
+    const fill = el('div', 'ipam-usage-fill' + (usage.percent >= 90 ? ' hot' : usage.percent >= 75 ? ' warn' : ''));
+    fill.style.width = usage.percent + '%';
+    track.append(fill);
+    usageWrap.append(track);
+  }
+  head.append(usageWrap);
+  const actions = el('div', 'ipam-subnet-actions');
+  actions.append(actionButton('Add IP', () => showIPAllocationModal(subnet.id)));
+  actions.append(actionButton('Edit', () => showIPSubnetModal(subnet)));
+  actions.append(actionButton('Delete', () => deleteIPSubnet(subnet), 'danger'));
+  head.append(actions);
+  card.append(head);
+
+  const wrap = el('div', 'ipam-table-wrap');
+  const table = el('table');
+  const headRow = el('tr');
+  for (const label of ['Address', 'State', 'Object', 'Type', 'Port', 'Notes', '']) headRow.append(el('th', '', label));
+  table.append(headRow);
+  if (!allocations.length) {
+    const row = el('tr');
+    const cell = el('td', 'ipam-empty', 'No addresses assigned in this subnet.');
+    cell.colSpan = 7;
+    row.append(cell);
+    table.append(row);
+  }
+  for (const allocation of allocations) {
+    const row = el('tr');
+    row.append(el('td', 'ipcalc-value', allocation.address || ''));
+    const stateTd = el('td');
+    stateTd.append(ipamBadge(allocation.state, ipamStateLabel(allocation.state)));
+    row.append(stateTd);
+    const objectTd = el('td');
+    objectTd.append(el('span', 'ipam-object', allocation.object_name || '—'));
+    row.append(objectTd);
+    row.append(el('td', '', allocation.object_type || '—'));
+    row.append(el('td', '', allocation.port ? String(allocation.port) : '—'));
+    const notes = el('td', 'ipam-notes', allocation.notes || '—');
+    notes.title = allocation.notes || '';
+    row.append(notes);
+    const actionTd = el('td');
+    const actions = el('div', 'actions');
+    actions.append(actionButton('Edit', () => showIPAllocationModal(allocation.subnet_id, allocation)));
+    actions.append(actionButton('Delete', () => deleteIPAllocation(allocation), 'danger'));
+    actionTd.append(actions);
+    row.append(actionTd);
+    table.append(row);
+  }
+  wrap.append(table);
+  card.append(wrap);
+  return card;
+}
+
+function showIPSubnetModal(subnet = null) {
+  const editing = Boolean(subnet);
+  const source = subnet || {};
+  const form = el('form', 'modal-body');
+  form.append(el('p', 'muted', 'Define a subnet or CIDR range. IPv4 and IPv6 are both supported. The planner uses the network address and range for validation and display.'));
+  const row = el('div', 'form-row');
+  const name = inputField(row, 'Name', 'name', 'Office LAN');
+  const cidr = inputField(row, 'CIDR range', 'cidr', '192.168.10.0/24');
+  form.append(row);
+  const row2 = el('div', 'form-row');
+  const vlan = inputField(row2, 'VLAN (optional)', 'vlan', '10');
+  const gateway = inputField(row2, 'Gateway (optional)', 'gateway', '192.168.10.1');
+  form.append(row2);
+  const dns = inputField(form, 'DNS servers (optional)', 'dns', '192.168.10.53, 1.1.1.1');
+  form.append(dns);
+  const descriptionWrap = el('label', 'field', 'Description');
+  const description = el('textarea');
+  description.rows = 3;
+  description.placeholder = 'Purpose, owner, or allocation policy';
+  descriptionWrap.append(description);
+  form.append(descriptionWrap);
+  form.append(el('p', 'field-note', 'IPv4 network and broadcast addresses cannot be assigned. IPv6 and point-to-point /31 and /32 IPv4 ranges are supported.'));
+  name.value = source.name || '';
+  cidr.value = source.cidr || '';
+  vlan.value = source.vlan || '';
+  gateway.value = source.gateway || '';
+  dns.value = source.dns || '';
+  description.value = source.description || '';
+  const actions = el('div', 'modal-actions');
+  const cancel = el('button', 'btn', 'Cancel');
+  cancel.type = 'button';
+  const save = el('button', 'btn primary', editing ? 'Save subnet' : 'Add subnet');
+  save.type = 'submit';
+  actions.append(cancel, save);
+  form.append(actions);
+  const close = openModal(editing ? 'Edit subnet — ' + source.name : 'Add subnet', form, null, 'wide');
+  cancel.addEventListener('click', close);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    save.disabled = true;
+    try {
+      await api('/api/v1/ipam/subnets' + (editing ? '/' + encodeURIComponent(source.id) : ''), {
+        method: editing ? 'PUT' : 'POST',
+        body: JSON.stringify({
+          name: name.value.trim(), cidr: cidr.value.trim(), vlan: vlan.value.trim(),
+          gateway: gateway.value.trim(), dns: dns.value.trim(), description: description.value.trim(),
+        }),
+      });
+      close();
+      await loadIPAM();
+      toast(editing ? 'Subnet updated' : 'Subnet added', 'ok');
+    } catch (error) {
+      save.disabled = false;
+      toast(error.message, 'error');
+    }
+  });
+}
+
+function showIPAllocationModal(subnetID = '', allocation = null) {
+  const subnets = (state.ipam && state.ipam.subnets) || [];
+  if (!subnets.length) {
+    toast('Add a subnet before assigning an IP', 'error');
+    showIPSubnetModal();
+    return;
+  }
+  const editing = Boolean(allocation);
+  const source = allocation || {};
+  const form = el('form', 'modal-body');
+  form.append(el('p', 'muted', 'Assign one address inside a subnet and record whether it is a DHCP lease, a DHCP reservation, or hard-set static configuration. Port and object fields are optional.'));
+  const row = el('div', 'form-row');
+  const subnet = selectField(row, 'Subnet', 'subnet_id', subnets.map((entry) => [entry.id, entry.name + ' — ' + entry.cidr]));
+  const address = inputField(row, 'IP address', 'address', '192.168.10.20');
+  form.append(row);
+  const row2 = el('div', 'form-row');
+  const addressState = selectField(row2, 'Address state', 'state', [
+    ['static', 'Static / hard set'],
+    ['dhcp', 'DHCP lease'],
+    ['reservation', 'DHCP reservation'],
+  ]);
+  const port = inputField(row2, 'Port (optional)', 'port', '443', 'number');
+  form.append(row2);
+  const row3 = el('div', 'form-row');
+  const objectName = inputField(row3, 'Object / application', 'object_name', 'app01');
+  const objectType = inputField(row3, 'Object type (optional)', 'object_type', 'application, VM, printer, VIP…');
+  form.append(row3);
+  const notesWrap = el('label', 'field', 'Notes');
+  const notes = el('textarea');
+  notes.rows = 3;
+  notes.placeholder = 'Owner, purpose, or lease details';
+  notesWrap.append(notes);
+  form.append(notesWrap);
+  subnet.value = source.subnet_id || subnetID || subnets[0].id;
+  address.value = source.address || '';
+  addressState.value = source.state || 'static';
+  port.value = source.port ? String(source.port) : '';
+  objectName.value = source.object_name || '';
+  objectType.value = source.object_type || '';
+  notes.value = source.notes || '';
+  const actions = el('div', 'modal-actions');
+  const cancel = el('button', 'btn', 'Cancel');
+  cancel.type = 'button';
+  const save = el('button', 'btn primary', editing ? 'Save address' : 'Add address');
+  save.type = 'submit';
+  actions.append(cancel, save);
+  form.append(actions);
+  const close = openModal(editing ? 'Edit IP — ' + source.address : 'Add IP address', form, null, 'wide');
+  cancel.addEventListener('click', close);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const portNumber = port.value.trim() === '' ? 0 : Number(port.value);
+    if (!Number.isInteger(portNumber) || portNumber < 0 || portNumber > 65535) {
+      toast('Port must be between 1 and 65535, or blank', 'error');
+      return;
+    }
+    save.disabled = true;
+    try {
+      await api('/api/v1/ipam/allocations' + (editing ? '/' + encodeURIComponent(source.id) : ''), {
+        method: editing ? 'PUT' : 'POST',
+        body: JSON.stringify({
+          subnet_id: subnet.value,
+          address: address.value.trim(),
+          state: addressState.value,
+          object_name: objectName.value.trim(),
+          object_type: objectType.value.trim(),
+          port: portNumber,
+          notes: notes.value.trim(),
+        }),
+      });
+      close();
+      await loadIPAM();
+      toast(editing ? 'Address updated' : 'Address added', 'ok');
+    } catch (error) {
+      save.disabled = false;
+      toast(error.message, 'error');
+    }
+  });
+}
+
+async function deleteIPSubnet(subnet) {
+  const count = (subnet.allocations || []).length;
+  if (!confirm('Delete subnet ' + subnet.name + ' (' + subnet.cidr + ')' +
+    (count ? ' and its ' + count + ' assigned address(es)' : '') + '? This cannot be undone.')) return;
+  try {
+    await api('/api/v1/ipam/subnets/' + encodeURIComponent(subnet.id), { method: 'DELETE' });
+    await loadIPAM();
+    toast('Subnet deleted', 'ok');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function deleteIPAllocation(allocation) {
+  if (!confirm('Delete assignment ' + allocation.address + '?')) return;
+  try {
+    await api('/api/v1/ipam/allocations/' + encodeURIComponent(allocation.id), { method: 'DELETE' });
+    await loadIPAM();
+    toast('Address assignment deleted', 'ok');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+function runIPCalculator() {
+  const input = $('ipcalc-input');
+  const results = $('ipcalc-results');
+  if (!input || !results) return;
+  results.replaceChildren();
+  let info;
+  try {
+    info = parseIPCIDR(input.value);
+  } catch (error) {
+    results.append(el('div', 'ipcalc-error', error.message));
+    return;
+  }
+  const family = info.family === 'ipv4' ? 'IPv4' : 'IPv6';
+  const summary = el('div', 'ipcalc-summary');
+  const summaryItems = [
+    ['Address', family + ' ' + formatIPValue(info.value, info.bits)],
+    ['Network', formatIPValue(info.network, info.bits) + '/' + info.prefix],
+    ['Address range', formatIPValue(info.first, info.bits) + ' – ' + formatIPValue(info.last, info.bits)],
+    ['Usable addresses', formatAddressCount(info.usable) + (info.family === 'ipv6' ? ' (no broadcast)' : '')],
+  ];
+  for (const [label, value] of summaryItems) {
+    const card = el('div', 'detail-card');
+    card.append(el('div', 'muted', label), el('div', 'ipcalc-value', value));
+    summary.append(card);
+  }
+  results.append(summary);
+  const details = el('div', 'detail-grid');
+  const binary = info.family === 'ipv4'
+    ? info.value.toString(2).padStart(32, '0').replace(/(.{8})(?=.)/g, '$1 ')
+    : formatIPv6Expanded(info.value);
+  details.append(
+    detailCard('Address details', [
+      ['Input', info.input],
+      ['Family', family],
+      ['Prefix', '/' + info.prefix],
+      ['Scope', ipScopeText(info)],
+      [info.family === 'ipv4' ? 'Binary' : 'Expanded IPv6', binary],
+    ]),
+    detailCard('Subnet details', [
+      ['Network', formatIPValue(info.network, info.bits) + '/' + info.prefix],
+      ['First usable', formatIPValue(info.first, info.bits)],
+      ['Last usable', formatIPValue(info.last, info.bits)],
+      ...(info.family === 'ipv4' ? [['Broadcast', formatIPValue(info.broadcast, info.bits)]] : []),
+      ['Netmask', info.netmask],
+      ['Wildcard', info.wildcard],
+      ['Host bits', String(info.hostBits)],
+      ['Total addresses', formatAddressCount(info.total)],
+      ['Usable addresses', formatAddressCount(info.usable)],
+    ]),
+  );
+  results.append(details);
+  const splitCard = el('div', 'detail-card ipcalc-split');
+  splitCard.append(el('h3', '', 'Split this subnet'));
+  const splitControls = el('div', 'ipcalc-split-controls');
+  const splitPrefix = inputField(splitControls, 'New prefix length', 'split_prefix',
+    String(Math.min(info.bits, info.prefix + 1)), 'number');
+  splitPrefix.min = String(info.prefix + 1);
+  splitPrefix.max = String(info.bits);
+  splitPrefix.value = String(Math.min(info.bits, info.prefix + 1));
+  const splitButton = el('button', 'btn', 'Show subnets');
+  splitButton.type = 'button';
+  splitControls.append(splitButton);
+  splitCard.append(splitControls);
+  const splitResult = el('div');
+  splitCard.append(splitResult);
+  const renderSplit = () => {
+    splitResult.replaceChildren();
+    try {
+      const newPrefix = Number(splitPrefix.value);
+      const split = splitIPSubnets(info, newPrefix);
+      const status = el('p', 'field-note',
+        split.total > BigInt(split.shown)
+          ? 'Showing the first ' + split.shown + ' of ' + split.total.toString() + ' subnets.'
+          : split.total.toString() + ' subnet' + (split.total === 1n ? '' : 's') + '.');
+      splitResult.append(status);
+      const table = el('table');
+      const headRow = el('tr');
+      for (const label of ['Subnet', 'Range', 'Prefix']) headRow.append(el('th', '', label));
+      table.append(headRow);
+      for (const row of split.rows) {
+        const tr = el('tr');
+        tr.append(el('td', 'ipcalc-value', row.text), el('td', '', row.range), el('td', '', '/' + row.prefix));
+        table.append(tr);
+      }
+      const splitWrap = el('div', 'ipcalc-split-table');
+      splitWrap.append(table);
+      splitResult.append(splitWrap);
+    } catch (error) {
+      splitResult.append(el('p', 'ipcalc-error', error.message));
+    }
+  };
+  if (info.prefix >= info.bits) {
+    splitResult.append(el('p', 'field-note', 'This is already a single-address prefix and cannot be split further.'));
+  } else {
+    splitButton.addEventListener('click', renderSplit);
+    renderSplit();
+  }
+  results.append(splitCard);
+}
+
 function bind() {
   bindTheme();
   $('setup-form').addEventListener('submit', async (event) => {
@@ -9351,6 +10006,25 @@ function bind() {
   $('fleet-maintenance').addEventListener('click', () => showMaintenanceModal(selectedHosts()));
   $('dashboard-manage-hosts').addEventListener('click', () => setView('hosts'));
   $('hosts-select-all-full').addEventListener('change', (event) => setAllHostSelection(event.target.checked));
+  $('ipam-add-subnet').addEventListener('click', () => showIPSubnetModal());
+  $('ipam-add-address').addEventListener('click', () => showIPAllocationModal());
+  $('ipam-search').addEventListener('input', renderIPAM);
+  $('ipam-state-filter').addEventListener('change', renderIPAM);
+  $('ipcalc-run').addEventListener('click', runIPCalculator);
+  $('ipcalc-input').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      runIPCalculator();
+    }
+  });
+  $('ipcalc-example-v4').addEventListener('click', () => {
+    $('ipcalc-input').value = '192.168.1.10/24';
+    runIPCalculator();
+  });
+  $('ipcalc-example-v6').addEventListener('click', () => {
+    $('ipcalc-input').value = '2001:db8:1234::1/64';
+    runIPCalculator();
+  });
   $('open-settings').addEventListener('click', showSettingsModal);
   $('monitor-add').addEventListener('click', () => showMonitorModal());
   $('monitor-import-web').addEventListener('click', () => showWebMonitorImportModal());
