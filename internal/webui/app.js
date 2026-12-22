@@ -1775,6 +1775,7 @@ function hostRow(host, compact = false) {
       actions.append(actionButton('Patch', () => showPatchModal(host)));
       actions.append(actionButton('Cleanup', () => showCleanupModal(host)));
       actions.append(actionButton('Reboot', () => rebootHost(host), 'danger'));
+      actions.append(actionButton('Agent token', () => showAgentTokenModal(host)));
     }
     actions.append(actionButton('Delete', () => deleteHost(host), 'danger'));
     actionsTd.append(actions);
@@ -5755,7 +5756,9 @@ function showDeployPackageModal(hosts) {
   body.append(el('div', 'muted', 'Selected hosts'));
   body.append(el('div', 'package-hosts', targets.map((host) => {
     let note = '';
-    if (host.auth_type !== 'key') note = ' · password auth (will be skipped)';
+    if (host.auth_type === 'network') note = ' · network device (will be skipped)';
+    else if (host.auth_type === 'agent') note = ' · agent-only (will be skipped; needs SSH key auth)';
+    else if (host.auth_type === 'password') note = ' · password auth (will be skipped)';
     else if (!host.trusted_key) note = ' · key not trusted (will be skipped)';
     return host.name + ' · ' + host.address + note;
   }).join('\n')));
@@ -6312,7 +6315,10 @@ function renderOverviewPanel(panel, data, host) {
   const syslog = el('button', 'btn', 'Syslog sources');
   syslog.type = 'button';
   syslog.addEventListener('click', () => showSyslogSourcesModal(host));
-  actions.append(maintenance, syslog);
+  const agent = el('button', 'btn', 'Agent token');
+  agent.type = 'button';
+  agent.addEventListener('click', () => showAgentTokenModal(host));
+  actions.append(maintenance, syslog, agent);
   panel.append(actions);
 }
 
@@ -7659,7 +7665,10 @@ function openModal(title, content, onClose, sizeClass = '') {
 }
 
 async function showAgentTokenModal(host) {
-  if (!confirm('Create or rotate the agent token for ' + host.name + '? The previous token will stop working immediately.')) return;
+  const purpose = host.auth_type === 'agent'
+    ? 'This host is agent-only. The token enables monitoring; configure SSH key auth later if you also want background jobs.'
+    : 'The token adds agent monitoring without changing SSH key auth or background jobs.';
+  if (!confirm('Create or rotate the agent token for ' + host.name + '? The previous token will stop working immediately. ' + purpose)) return;
   try {
     const result = await api('/api/v1/hosts/' + encodeURIComponent(host.id) + '/agent', { method: 'POST', body: '{}' });
     const body = el('div', 'modal-body');
@@ -7667,7 +7676,7 @@ async function showAgentTokenModal(host) {
     const pre = el('pre', 'key-box', result.token || '');
     pre.style.whiteSpace = 'pre-wrap';
     body.append(pre);
-    body.append(el('p', 'field-note', 'Agent endpoint: https://<hibp-host>:<port>/api/v1/agent/v1/. The agent sends heartbeat, snapshot, and events.'));
+    body.append(el('p', 'field-note', 'Agent endpoint: https://<hibp-host>:<port>/api/v1/agent/v1/. The agent sends heartbeat, snapshot, and events. The token is bound to this host and stays valid if you switch its auth type between agent and SSH key.'));
     const actions = el('div', 'modal-actions');
     const close = el('button', 'btn primary', 'Close');
     close.type = 'button';
@@ -8444,8 +8453,10 @@ function showAddHostModal(host = null, prefill = null) {
   form.append(authRow);
   const networkNote = el('p', 'field-note hidden', 'Network devices use read-only SNMP polling and syslog. Add the host first, then configure SNMP credentials, OIDs, and syslog source IPs from the Network action.');
   form.append(networkNote);
-  const agentNote = el('p', 'field-note hidden', 'Agent hosts use a one-time token. After saving, use Agent token on the host row and install hibp-agent. No SSH username, key, or jump host is required.');
+  const agentNote = el('p', 'field-note hidden', 'Agent-only hosts use a one-time token and do not run SSH background jobs. After saving, use Agent token on the host row and install hibp-agent. To keep agent monitoring while enabling SSH background jobs, choose SSH key file instead and create an agent token for the host; the token keeps working after switching auth type.');
   form.append(agentNote);
+  const keyAgentNote = el('p', 'field-note hidden', 'SSH key hosts can also use the HIBP agent for monitoring. After saving, choose Agent token on the host row; agent monitoring does not change SSH access or background job eligibility.');
+  form.append(keyAgentNote);
   const aptRow = el('div', 'form-row');
   const aptMode = selectField(aptRow, 'APT upgrade mode', 'apt_upgrade_mode', [
     ['safe', 'Safe upgrade — keeps held-back packages'],
@@ -8504,6 +8515,7 @@ function showAddHostModal(host = null, prefill = null) {
     jumpNote.classList.toggle('hidden', noSSH);
     networkNote.classList.toggle('hidden', !network);
     agentNote.classList.toggle('hidden', !agent);
+    keyAgentNote.classList.toggle('hidden', authType.value !== 'key');
     if (noSSH) {
       jumpAddress.value = '';
       jumpPort.value = '';

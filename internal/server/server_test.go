@@ -1603,10 +1603,11 @@ func TestHostDetailsEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if err := db.SaveSystemInfo(host.ID, "2026-11-11T07:00:00Z", `{"hostname":"web01","cpu":{"usage_percent":12.5}}`); err != nil {
+	collectedAt := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339Nano)
+	if err := db.SaveSystemInfo(host.ID, collectedAt, `{"hostname":"web01","cpu":{"usage_percent":12.5}}`); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SaveMetrics(host.ID, store.MetricSample{CollectedAt: "2026-11-11T07:00:00Z", CPUPercent: 12.5, MemoryPercent: 30}); err != nil {
+	if err := db.SaveMetrics(host.ID, store.MetricSample{CollectedAt: collectedAt, CPUPercent: 12.5, MemoryPercent: 30}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SaveDockerInventory(host.ID,

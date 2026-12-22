@@ -138,6 +138,48 @@ func TestRunJobsSkipsIneligiblePasswordHost(t *testing.T) {
 	t.Fatal("job did not finish in time")
 }
 
+func TestRunJobsSkipsAgentHostWithActionableMessage(t *testing.T) {
+	ts, db, app := testServerWithApp(t, true)
+	_ = ts
+	host, err := db.CreateHost(store.Host{
+		Name: "linux-agent", Address: "10.0.0.21", Port: 22,
+		AuthType: "agent",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := db.CreateJob(store.Job{
+		Kind: "facts", Status: store.JobQueued, Actor: "test", Title: "Collect facts",
+	}, []store.JobTarget{{HostID: host.ID, HostName: host.Name}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go app.RunJobs(ctx)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		updated, err := db.GetJob(job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if updated.Status == store.JobSucceeded || updated.Status == store.JobFailed {
+			target := updated.Targets[0]
+			if target.Status != store.JobTargetSkipped {
+				t.Fatalf("expected skipped target, got %+v", target)
+			}
+			if !strings.Contains(target.Detail, "agent-only") ||
+				!strings.Contains(target.Detail, "SSH key auth") ||
+				strings.Contains(target.Detail, "password-auth") {
+				t.Fatalf("expected actionable agent-only message, got %q", target.Detail)
+			}
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("job did not finish in time")
+}
+
 func TestPackageUploadCreatesSanitizedJob(t *testing.T) {
 	ts, db := testServer(t)
 	host, err := db.CreateHost(store.Host{

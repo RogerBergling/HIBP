@@ -273,8 +273,16 @@ func (s *Server) jobTargetEligible(kind string, host store.Host) error {
 }
 
 func (s *Server) jobHostRunnable(host store.Host) error {
-	if host.AuthType != "key" {
+	switch host.AuthType {
+	case "key":
+	case "agent":
+		return errors.New("agent-only hosts are monitoring-only; switch this host to SSH key auth (the agent token keeps working) for background jobs")
+	case "password":
 		return errors.New("password-auth hosts require interactive per-host actions")
+	case "network":
+		return errors.New("network devices are monitoring-only and do not support SSH jobs")
+	default:
+		return errors.New("background jobs require SSH key authentication")
 	}
 	key, err := s.store.GetHostKey(host.ID)
 	if err != nil {

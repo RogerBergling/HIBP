@@ -305,7 +305,8 @@ Implemented in the current tree:
 - token authentication via `Authorization: Bearer`
 - Linux collection through the existing helper actions
 - Windows service state, W32Time status, and Security/System Event Log events
-- host `auth_type=agent`, which disables SSH-only actions
+- host `auth_type=agent`, which disables SSH-only actions, plus optional agent
+  tokens on key- and password-auth hosts for monitoring alongside SSH
 
 Still pending:
 
@@ -326,7 +327,10 @@ Security default:
 
 Agent-only hosts are represented as host records with an agent authentication
 mode so monitoring assignments continue to use the existing fleet/group/tag/host
-model. SSH-specific actions are disabled for agent-only hosts.
+model. SSH-specific actions are disabled for agent-only hosts. Key-auth hosts
+can also create an agent token for monitoring while retaining SSH for schedules
+and background jobs; switching an agent-only host to key auth keeps the token
+working. Network devices use SNMP/syslog and do not use the agent.
 
 ### Agent deployment
 
@@ -352,9 +356,11 @@ sc.exe create HIBPAgent binPath= "C:\Program Files\HIBP\hibp-agent.exe --server 
 sc.exe start HIBPAgent
 ```
 
-Create or rotate the token from the host row **Agent token** action. The token
-is shown once. Use HTTPS for anything beyond a loopback or isolated lab
-network. `--insecure-skip-verify` is a lab-only escape hatch.
+Create or rotate the token from the host row **Agent token** action, which is
+available for agent, key, and password hosts. The token is shown once and is
+bound to the host record rather than `auth_type`. Use HTTPS for anything beyond
+a loopback or isolated lab network. `--insecure-skip-verify` is a lab-only
+escape hatch.
 
 ## Data model changes
 
@@ -442,7 +448,8 @@ fixture, and include retention/index decisions.
   endpoints.
 - **Implemented:** Linux helper-based collection and Windows service/W32Time/
   Event Log collection MVP.
-- **Implemented:** host `auth_type=agent` with SSH-only actions disabled.
+- **Implemented:** host `auth_type=agent` with SSH-only actions disabled, plus
+  optional agent monitoring on key- and password-auth hosts.
 - Pending: mTLS, signed policy, signed agent updates, and certificate rotation.
 - Pending: external Checkmk/Wazuh/Zabbix adapters.
 - Pending: Windows performance counters, Docker inventory parity, and

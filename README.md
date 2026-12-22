@@ -201,8 +201,8 @@ Windows, Linux, or macOS over an SSH tunnel (or the optional LAN HTTPS
 listener), so a Windows administrator gets the same UI and actions as a Linux
 administrator. The controller and target helper
 must run on Linux. There is no native desktop client on any operating system,
-no Windows controller, and no Windows target patching. Windows monitoring through
-the cross-platform agent is a design target. See
+no Windows controller, and no Windows target patching. Windows monitoring is
+available through the cross-platform agent. See
 [Windows client](#windows-client).
 
 ## Install a release (recommended)
@@ -1247,7 +1247,9 @@ and all sessions.
 ### 6. Validate SSH and helper rollout on a canary
 
 - Scheduled collection runs only for hosts with `auth_type=key` and a trusted
-  host key. Manual password SSH is supported, but no password is stored.
+  host key. Manual password SSH is supported, but no password is stored. Agent
+  tokens can be added to key-auth hosts for monitoring; an agent token does not
+  make an agent-only host eligible for scheduled or background SSH jobs.
 - Only `key`, `password`, `agent`, and `network` are accepted for `auth_type`.
   `ssh-agent` and SSH certificate authentication are rejected by host create,
   update, CSV import, and CMDB import. `network` hosts are read-only SNMP/syslog
@@ -1504,8 +1506,9 @@ and sessions.
   the fallback on `127.0.0.1` and IP-address URLs.**
 - **SSH transport is limited.** The current transport supports an unencrypted
   private-key file or a manual password. `ssh-agent`, hardware-backed keys, and
-  SSH certificate authentication are not implemented; `agent` and `certificate`
-  values are rejected instead of being accepted and failing later.
+  SSH certificate authentication are not implemented; `certificate` values are
+  rejected instead of being accepted and failing later. The `agent` auth type is
+  monitoring-only; key-auth hosts can also use an agent token for monitoring.
   Passphrase-protected key files are not supported. Scheduled collection
   requires `auth_type=key`.
 
@@ -1631,7 +1634,8 @@ collection, cleanup preview/apply, reboot, and uploaded-package installation.
   passwordless sudo when no password is supplied, or one shared sudo password
   entered when the job is created. The password is held only in controller
   memory and is not persisted. Password-auth hosts remain interactive per-host
-  actions.
+  actions. Agent-only and network hosts are monitoring-only and are skipped by
+  background jobs; key-auth hosts may also run the monitoring agent.
 
 **Deploy package** accepts one `.deb`, `.rpm`, `.pkg.tar.zst`, or `.apk` file,
 one or more selected hosts, and optional installer environment variables such as
@@ -1924,6 +1928,14 @@ monitoring, without exposing an SSH listener. Create a host with
 `auth_type=agent`, use **Agent token** on the host row to create or rotate a
 token, and install the agent with that one-time token.
 
+Key-auth hosts can also run the agent for monitoring while SSH remains available
+for scheduled collection and background jobs. Use **Agent token** on the host
+row to create or rotate a token for a key-auth host. Agent tokens are bound to
+the host record, not to `auth_type`, so switching an agent-only host to
+`auth_type=key` keeps the existing agent token working. Agent-only hosts cannot
+run background jobs, schedules, or patch/reboot actions until SSH key auth is
+configured; network devices do not use the agent.
+
 ```bash
 make agent-build
 ```
@@ -1942,9 +1954,11 @@ sc.exe start HIBPAgent
 ```
 
 The agent pushes heartbeat, snapshot, and normalized events over HTTPS. Agent
-tokens are stored as hashes and can be revoked or rotated. Windows support is
-monitoring-only: services, W32Time, and Security/System Event Log events. Windows
-Update patching and Windows runbooks are not implemented.
+tokens are stored as hashes and can be revoked or rotated. Agent-only hosts are
+monitoring-only and are skipped by background jobs; configure SSH key auth to
+run jobs, schedules, or patch/reboot actions. Windows support is monitoring-only:
+services, W32Time, and Security/System Event Log events. Windows Update patching
+and Windows runbooks are not implemented.
 
 ### Network devices: syslog and SNMP
 
@@ -3567,7 +3581,8 @@ Current status:
   registration password out of the persisted job payload.
 - Cross-platform `hibp-agent` MVP for Linux and Windows monitoring: token
   authentication, heartbeat, snapshot, normalized events, agent-only host
-  records, and `make agent-build`. Windows support is monitoring-only.
+  records, optional agent monitoring on key-auth hosts, and `make agent-build`.
+  Windows support is monitoring-only.
 - Explicit trusted-proxy mode for an existing TLS terminator:
   `--trust-proxy`, a public HTTPS `--public-url`, and
   `--trusted-proxy-cidrs` restricted to the proxy source. The backend listener
@@ -3765,9 +3780,11 @@ Current status:
 - SSH support is limited to an unencrypted key file or a manual password.
   `ssh-agent`, hardware-backed keys, SSH certificates, and passphrase-protected
   key files are not implemented. Host create, update, CSV import, and CMDB
-  import reject `agent` and `certificate` instead of accepting a mode that
-  would fail later. Scheduled collection skips every host whose `auth_type` is
-  not exactly `key`.
+  import reject unsupported SSH modes instead of accepting a mode that would
+  fail later. Scheduled collection and background jobs skip every host whose
+  `auth_type` is not exactly `key`; agent-only and network hosts are
+  monitoring-only. Agent tokens can be added to key-auth hosts for monitoring
+  without changing their job eligibility.
 - MFA management is limited to the single local account. Passkeys can be added
   and removed and TOTP can be replaced or removed, but passkeys cannot be
   renamed, and removing the last remaining factor is blocked. There is no
@@ -4084,7 +4101,9 @@ Rules:
   and SSH certificate authentication are not implemented and are rejected by
   host create, update, CSV import, and CMDB import. Password is a manual-run
   fallback and is not usable by the scheduler. `network` is a read-only
-  SNMP/syslog device type and must use an address, usually on port 161.
+  SNMP/syslog device type and must use an address, usually on port 161. Agent
+  tokens can be added to `key`, `password`, and `agent` hosts for monitoring;
+  an agent token does not make an agent-only or password host schedulable.
 - `key_path` is a reference, not key material. It must be absolute; the import
   does not verify that the file exists or is `0600`. Never import a private key
   through CSV.

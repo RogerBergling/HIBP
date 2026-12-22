@@ -52,6 +52,7 @@ func (s *Server) RunCollector(ctx context.Context) {
 		for _, host := range hosts {
 			// Scheduled collection is key-only and requires a pinned host key.
 			// Password-auth hosts remain manual, where the UI can prompt.
+			// Agent-only hosts are monitoring-only until key auth is configured.
 			if host.AuthType != "key" {
 				continue
 			}

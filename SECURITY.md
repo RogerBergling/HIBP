@@ -68,7 +68,11 @@ Out of scope:
   implemented. Host create, update, CSV import, and CMDB import accept
   `auth_type=agent` and `auth_type=network` for monitoring-only hosts and
   reject `certificate`; scheduled SSH collection and background jobs only
-  process `auth_type=key` hosts. `network` hosts use SNMP/syslog only. Agent hosts use a per-host bearer token and cannot run SSH actions.
+  process `auth_type=key` hosts. `network` hosts use SNMP/syslog only. Agent
+  hosts use a per-host bearer token and cannot run SSH actions; key-auth hosts
+  may also hold an agent token for monitoring while remaining eligible for
+  background jobs. Agent tokens stay valid when a host's auth type switches
+  between `agent` and `key`.
 - `ProxyJump` is single-hop only. Multi-hop chains, interactive bastion
   authentication, SSH agent forwarding, and a jump host behind another jump are
   not supported.
@@ -152,7 +156,8 @@ cron-based patch schedules are implemented.
 - `system-info`, `metrics`, and `docker-list` are read-only. `docker-list`
   deliberately omits environment variables, command lines, mounts, and secrets.
 - The collector never prompts for credentials. Scheduled collection requires
-  the restricted NOPASSWD helper; password-auth hosts are collected manually.
+  the restricted NOPASSWD helper; password-auth hosts are collected manually and
+  agent-only hosts push snapshots and events through the agent.
 - Service baseline exclusions, per-host baseline disable, and baseline resets
   are authenticated admin actions and are audited. Excluding a unit suppresses
   failed and missing alerts for that host; review the host Services tab and
@@ -163,8 +168,10 @@ cron-based patch schedules are implemented.
 - Agent hosts use a per-host bearer token. Only a SHA-256 hash is stored; the
   token is shown once and can be rotated or revoked. Agent endpoints accept
   heartbeat, snapshot, and normalized event data for the bound host only; they
-  cannot execute commands. The current MVP does not use mTLS, so deploy agents
-  over HTTPS and restrict the endpoint with a private network/firewall policy.
+  cannot execute commands. Agent tokens can also be added to key- and
+  password-auth hosts for monitoring without changing SSH or job eligibility.
+  The current MVP does not use mTLS, so deploy agents over HTTPS and restrict
+  the endpoint with a private network/firewall policy.
 - Windows agent support is monitoring-only. It does not perform Windows Update
   patching, arbitrary commands, or Windows runbooks.
 - Network-device hosts use `auth_type=network` and are read-only. They have no

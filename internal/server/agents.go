@@ -73,14 +73,18 @@ func (s *Server) agentView(agent store.Agent) agentView {
 	}
 }
 
+func agentHostSupported(host store.Host) bool {
+	return host.AuthType != "network"
+}
+
 func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 	host, err := s.store.GetHost(r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, "host not found")
 		return
 	}
-	if host.AuthType != "agent" {
-		writeError(w, http.StatusBadRequest, "host auth_type must be agent before creating an agent token")
+	if !agentHostSupported(host) {
+		writeError(w, http.StatusBadRequest, "network devices use SNMP and syslog and do not support the HIBP agent")
 		return
 	}
 	token, hash, err := agentToken()
@@ -127,8 +131,11 @@ func (s *Server) authenticateAgent(w http.ResponseWriter, r *http.Request) (stor
 		writeError(w, http.StatusUnauthorized, "invalid agent token")
 		return store.Agent{}, store.Host{}, false
 	}
+	// Agent tokens are bound to the host record, not to auth_type. Key- and
+	// password-auth hosts can keep agent monitoring while SSH remains available
+	// for interactive actions, schedules, and background jobs.
 	host, err := s.store.GetHost(agent.HostID)
-	if err != nil || host.AuthType != "agent" {
+	if err != nil || !agentHostSupported(host) {
 		writeError(w, http.StatusForbidden, "agent host is not available")
 		return store.Agent{}, store.Host{}, false
 	}

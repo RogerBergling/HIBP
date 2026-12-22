@@ -13,6 +13,139 @@ import (
 	"github.com/RogerBergling/hibp/internal/store"
 )
 
+func postAgentJSON(t *testing.T, serverURL, path, token string, payload any) *http.Response {
+	t.Helper()
+	body, _ := json.Marshal(payload)
+	req, err := http.NewRequest(http.MethodPost, serverURL+path, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+func TestAgentTokenWorksAlongsideSSHKeyAndAcrossAuthSwitch(t *testing.T) {
+	ts, db, app := testServerWithApp(t, true)
+	host, err := db.CreateHost(store.Host{
+		Name: "linux01", Address: "10.0.0.60", Port: 22,
+		AuthType: "agent",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := request(t, http.MethodPost, ts.URL+"/api/v1/hosts/"+host.ID+"/agent", "test-token", `{}`)
+	if resp.StatusCode != http.StatusCreated {
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		t.Fatalf("create agent token: %d %s", resp.StatusCode, raw)
+	}
+	var created agentCreateResponse
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+		_ = resp.Body.Close()
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if created.Token == "" {
+		t.Fatal("expected a one-time agent token")
+	}
+	if err := app.jobHostRunnable(host); err == nil ||
+		!strings.Contains(err.Error(), "agent-only") || strings.Contains(err.Error(), "password-auth") {
+		t.Fatalf("unexpected agent-only job error: %v", err)
+	}
+	resp = postAgentJSON(t, ts.URL, "/api/v1/agent/v1/heartbeat", created.Token,
+		agentHeartbeat{Platform: "linux", Version: "test"})
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		t.Fatalf("heartbeat before auth switch: %d %s", resp.StatusCode, raw)
+	}
+	_ = resp.Body.Close()
+
+	update := `{"name":"linux01","address":"10.0.0.60","port":22,"username":"ubuntu","auth_type":"key","key_path":"/home/ops/.ssh/id_ed25519"}`
+	resp = request(t, http.MethodPut, ts.URL+"/api/v1/hosts/"+host.ID, "test-token", update)
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		t.Fatalf("switch host to key auth: %d %s", resp.StatusCode, raw)
+	}
+	var updated store.Host
+	if err := json.NewDecoder(resp.Body).Decode(&updated); err != nil {
+		_ = resp.Body.Close()
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if updated.AuthType != "key" {
+		t.Fatalf("expected key auth after update, got %q", updated.AuthType)
+	}
+	resp = postAgentJSON(t, ts.URL, "/api/v1/agent/v1/heartbeat", created.Token,
+		agentHeartbeat{Platform: "linux", Version: "test"})
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		t.Fatalf("existing agent token stopped working after switching to key auth: %d %s", resp.StatusCode, raw)
+	}
+	_ = resp.Body.Close()
+	if err := db.SaveHostKey(store.HostKey{
+		HostID: host.ID, KeyType: "ssh-ed25519", Fingerprint: "SHA256:test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.jobHostRunnable(updated); err != nil {
+		t.Fatalf("key-auth host with an agent token should be eligible for jobs: %v", err)
+	}
+
+	resp = request(t, http.MethodPost, ts.URL+"/api/v1/hosts/"+host.ID+"/agent", "test-token", `{}`)
+	if resp.StatusCode != http.StatusCreated {
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		t.Fatalf("create agent token on key-auth host: %d %s", resp.StatusCode, raw)
+	}
+	var rotated agentCreateResponse
+	if err := json.NewDecoder(resp.Body).Decode(&rotated); err != nil {
+		_ = resp.Body.Close()
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	resp = postAgentJSON(t, ts.URL, "/api/v1/agent/v1/heartbeat", created.Token,
+		agentHeartbeat{Platform: "linux", Version: "test"})
+	if resp.StatusCode != http.StatusUnauthorized {
+		_ = resp.Body.Close()
+		t.Fatalf("rotated token should invalidate the old token, got %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+	resp = postAgentJSON(t, ts.URL, "/api/v1/agent/v1/heartbeat", rotated.Token,
+		agentHeartbeat{Platform: "linux", Version: "test"})
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		t.Fatalf("rotated token failed on key-auth host: %d %s", resp.StatusCode, raw)
+	}
+	_ = resp.Body.Close()
+}
+
+func TestAgentTokenRejectedForNetworkHost(t *testing.T) {
+	ts, db := testServer(t)
+	host, err := db.CreateHost(store.Host{
+		Name: "switch01", Address: "10.0.0.62", Port: 161, AuthType: "network",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := request(t, http.MethodPost, ts.URL+"/api/v1/hosts/"+host.ID+"/agent", "test-token", `{}`)
+	raw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw), "network") {
+		t.Fatalf("expected network agent token rejection, got %d %s", resp.StatusCode, raw)
+	}
+}
+
 func TestAgentTokenSnapshotAndEvents(t *testing.T) {
 	ts, db, _ := testServerWithApp(t, true)
 	host, err := db.CreateHost(store.Host{
