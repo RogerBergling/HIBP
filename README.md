@@ -2,7 +2,7 @@
 
 > **Live demos and hosted apps:** <https://blog.bergling.net/apps/>
 
-**Project facts (2026-11-25):** version **0.12.0** · Go 1.27.4 with CGO/SQLCipher + browser UI · `go test`, `go test -race`, `go vet` · MIT licensed.
+**Project facts (2026-11-25):** version **0.12.0** · Go 1.27.5 with CGO/SQLCipher + browser UI · `go test`, `go test -race`, `go vet` · MIT licensed.
 
 > **Status: the current tree adds a durable server-side operation queue, a
 > non-blocking activity dock, and file-based package deployment to one or many
@@ -474,7 +474,7 @@ Set **Settings → Backup directory** to `/var/lib/hibp/backups`; that is
 
 These prerequisites are only needed when you build HIBP from source.
 
-HIBP's development build needs **Go 1.27.4 or newer** and a **C compiler** because
+HIBP's development build needs **Go 1.27.5 or newer** and a **C compiler** because
 the SQLCipher driver uses CGO. Use the latest Go 1.27 patch release; CI runs
 `govulncheck` as a release gate. A local older patch may report standard-library
 issues that are already fixed upstream. The production build uses **Docker** and
@@ -502,7 +502,7 @@ sudo apt update
 sudo apt install -y build-essential make pkg-config ca-certificates curl tar
 
 # Install Go 1.27 from upstream. The distribution package may be older.
-GO_VERSION=1.27.4
+GO_VERSION=1.27.5
 curl -fsSLO "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz"
 sudo rm -rf /usr/local/go
 sudo tar -C /usr/local -xzf "go${GO_VERSION}.linux-amd64.tar.gz"
@@ -522,7 +522,7 @@ If you do not have sudo, install Go under your home directory instead:
 
 ```bash
 mkdir -p "$HOME/.local"
-curl -fsSL "https://go.dev/dl/go1.27.4.linux-amd64.tar.gz" \
+curl -fsSL "https://go.dev/dl/go1.27.5.linux-amd64.tar.gz" \
   | tar -xz -C "$HOME/.local"
 export PATH="$HOME/.local/go/bin:$PATH"
 ```
@@ -538,7 +538,7 @@ make build GO="$HOME/.local/go/bin/go"
 ```bash
 sudo dnf install -y gcc make pkgconf-pkg-config curl tar ca-certificates
 
-GO_VERSION=1.27.4
+GO_VERSION=1.27.5
 curl -fsSLO "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz"
 sudo rm -rf /usr/local/go
 sudo tar -C /usr/local -xzf "go${GO_VERSION}.linux-amd64.tar.gz"
@@ -552,7 +552,7 @@ echo 'export PATH="$PATH:/usr/local/go/bin"' >> "$HOME/.bashrc"
 ```bash
 sudo zypper install -y gcc make pkg-config curl tar ca-certificates
 
-GO_VERSION=1.27.4
+GO_VERSION=1.27.5
 curl -fsSLO "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz"
 sudo rm -rf /usr/local/go
 sudo tar -C /usr/local -xzf "go${GO_VERSION}.linux-amd64.tar.gz"
@@ -617,7 +617,7 @@ release artifacts still use the static Docker build.
 ### Verify the toolchain
 
 ```bash
-go version       # must report go1.27.4 or newer
+go version       # must report go1.27.5 or newer
 gcc --version    # must be available
 make --version
 ```
@@ -735,7 +735,7 @@ encrypted database. Multi-hop `ProxyJump a,b` chains and `ForwardAgent` are not
 implemented; `IdentitiesOnly` is effectively always on because HIBP selects one
 key per connection and never uses an agent.
 
-Requires Go 1.27.4+, a C toolchain, and CGO for the development build. The
+Requires Go 1.27.5+, a C toolchain, and CGO for the development build. The
 passphrase must be at least 12 characters. Use `make static` for the development
 static ELF, or `make production` for the current-SQLCipher Docker build. The
 target helper installation and sudoers example are in
@@ -4346,7 +4346,7 @@ library and requires CGO. The build plan is:
   resolver instead of glibc NSS.
 - Verify with `ldd` that the release binary is "not a dynamic executable".
 
-**Development build:** Go 1.27.4 with `mutecomm/go-sqlcipher` v4.4.2 produced a
+**Development build:** Go 1.27.5 with `mutecomm/go-sqlcipher` v4.4.2 produced a
 statically linked ELF on Ubuntu/glibc using
 `-tags "sqlite_omit_load_extension netgo osusergo"` and
 `-ldflags '-linkmode external -extldflags "-static"'`. This is for development
@@ -4874,7 +4874,7 @@ Current validation status:
   the **Reboot selected**, controller-exclusion, and reboot-after-patch flows,
   remain out of tree and need manual validation.
 - README validator and Python validator tests pass.
-- `govulncheck` with Go 1.27.4 and `golang.org/x/crypto` v0.59.0 reports no
+- `govulncheck` with Go 1.27.5 and `golang.org/x/crypto` v0.59.0 reports no
   reachable vulnerabilities in source or the production binary.
 - Manual `gosec`, `staticcheck`, and `gitleaks` review found no confirmed
   exploitable issue; remaining findings are low-risk or documented false
