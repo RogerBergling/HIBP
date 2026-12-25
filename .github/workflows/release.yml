@@ -26,6 +26,16 @@ jobs:
             --build-arg BUILD_TYPE="release" \
             -f packaging/Dockerfile -t "hibp:${GITHUB_REF_NAME}" .
 
+      - name: Scan image for vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: hibp:${{ github.ref_name }}
+          format: table
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
       - name: Extract production binary
         run: |
           mkdir -p dist

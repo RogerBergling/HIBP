@@ -39,6 +39,7 @@ jobs:
           {
             echo "version=${version}"
             echo "push=${push}"
+            echo "primary=$(printf '%s\n' "${tags}" | head -n 1)"
             echo "tags<<EOF"
             echo "${tags}"
             echo "EOF"
@@ -65,6 +66,16 @@ jobs:
             --build-arg BUILD_TYPE="demo" \
             "${args[@]}" \
             -f packaging/Dockerfile.demo .
+
+      - name: Scan image for vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.meta.outputs.primary }}
+          format: table
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
 
       - name: Push demo image
         if: steps.meta.outputs.push == 'true'
