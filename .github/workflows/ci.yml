@@ -63,6 +63,7 @@ jobs:
         with:
           image-ref: hibp-production
           format: table
+          scanners: vuln
           vuln-type: os,library
           severity: HIGH,CRITICAL
           ignore-unfixed: true

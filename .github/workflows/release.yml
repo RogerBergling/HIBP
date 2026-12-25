@@ -31,6 +31,7 @@ jobs:
         with:
           image-ref: hibp:${{ github.ref_name }}
           format: table
+          scanners: vuln
           vuln-type: os,library
           severity: HIGH,CRITICAL
           ignore-unfixed: true
